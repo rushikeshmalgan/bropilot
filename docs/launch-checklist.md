@@ -44,6 +44,10 @@ so a variable the code reads can't be missing from this page.
 | `SENTRY_AUTH_TOKEN` | Optional (source maps) | Vercel | Sentry > Settings > Auth Tokens |
 | `SENTRY_ORG` | Optional (source maps) | Vercel | Sentry organisation slug |
 | `SENTRY_PROJECT` | Optional (source maps) | Vercel | Sentry project slug |
+| `RAZORPAY_KEY_ID` | Required for payments | Vercel | Razorpay Dashboard > Account & Settings > API Keys (`rzp_test_...` until go-live, then `rzp_live_...`) |
+| `RAZORPAY_KEY_SECRET` | Required for payments | Vercel | Shown once, next to the key ID, when the key is generated |
+| `RAZORPAY_PLAN_ID` | Required for payments | Vercel | Razorpay Dashboard > Subscriptions > Plans (`plan_...`); test and live mode have separate plans |
+| `RAZORPAY_WEBHOOK_SECRET` | Required for payments | Vercel | The secret you type when adding the webhook (Account & Settings > Webhooks); test and live mode each have their own |
 | `BILLING_PROVIDER` | **Never in production** | Nowhere | Development only |
 | `BILLING_STUB_PLAN` | **Never in production** | Nowhere | Development only (ignored in production anyway) |
 | `DATABASE_URL_UNPOOLED` | Not for production hosts | Your machine | Neon direct connection, for `drizzle-kit push` (see `docs/database.md`) |

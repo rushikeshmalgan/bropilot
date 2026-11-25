@@ -16,6 +16,10 @@ for (const name of [
   "SENTRY_AUTH_TOKEN",
   "BILLING_STUB_PLAN",
   "BILLING_PROVIDER",
+  "RAZORPAY_KEY_ID",
+  "RAZORPAY_KEY_SECRET",
+  "RAZORPAY_PLAN_ID",
+  "RAZORPAY_WEBHOOK_SECRET",
 ]) {
   delete process.env[name]
 }

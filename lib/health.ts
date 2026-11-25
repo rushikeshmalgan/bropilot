@@ -17,6 +17,8 @@ export type Health = {
     replies: boolean
     sandboxes: boolean
     errorTracking: boolean
+    // Razorpay keys, plan and webhook secret are all set.
+    payments: boolean
   }
   // How many required settings are missing. Names are in the log.
   missingRequired: number
@@ -77,6 +79,7 @@ export async function getHealth(
     errorTracking: !report.notConfigured.some(
       (item) => item.feature === "error tracking"
     ),
+    payments: !report.notConfigured.some((item) => item.feature === "payments"),
   }
 
   const status =

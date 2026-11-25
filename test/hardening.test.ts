@@ -140,9 +140,38 @@ describe("checking the environment", () => {
     expect(report.missingRequired).toEqual([])
     expect(report.notConfigured.map((item) => item.feature).sort()).toEqual([
       "error tracking",
+      "payments",
       "replies",
       "sandboxes",
     ])
+    // A feature that needs several variables is one entry naming all of them.
+    expect(
+      report.notConfigured.find((item) => item.feature === "payments")?.variables
+    ).toEqual([
+      "RAZORPAY_KEY_ID",
+      "RAZORPAY_KEY_SECRET",
+      "RAZORPAY_PLAN_ID",
+      "RAZORPAY_WEBHOOK_SECRET",
+    ])
+  })
+
+  it("turns payments on only with Razorpay values of the right shape", () => {
+    const payments = (values: Record<string, string>) =>
+      checkEnvironment("web", { ...complete, ...values }).notConfigured.find(
+        (item) => item.feature === "payments"
+      )?.variables ?? []
+    const good = {
+      RAZORPAY_KEY_ID: "rzp_test_abcdef123456",
+      RAZORPAY_KEY_SECRET: "secretvalue123",
+      RAZORPAY_PLAN_ID: "plan_ABCDEFGHIJKLMN",
+      RAZORPAY_WEBHOOK_SECRET: "whsecretvalue",
+    }
+    expect(payments(good)).toEqual([])
+    expect(payments({ ...good, RAZORPAY_KEY_ID: "rzp_live_abcdef123456" })).toEqual([])
+    // A key from somewhere else, a plan ID with a typo, a masked secret.
+    expect(payments({ ...good, RAZORPAY_KEY_ID: "pk_test_abc" })).toEqual(["RAZORPAY_KEY_ID"])
+    expect(payments({ ...good, RAZORPAY_PLAN_ID: "plan ABC" })).toEqual(["RAZORPAY_PLAN_ID"])
+    expect(payments({ ...good, RAZORPAY_KEY_SECRET: "ab••••" })).toEqual(["RAZORPAY_KEY_SECRET"])
   })
 
   it("accepts only a usable Trigger.dev secret key", () => {
@@ -165,6 +194,10 @@ describe("checking the environment", () => {
       TRIGGER_SECRET_KEY: "tr_dev_abcdef123456",
       DAYTONA_API_KEY: "dtn_abcdef123456",
       SENTRY_DSN: "https://k@o0.ingest.example/1",
+      RAZORPAY_KEY_ID: "rzp_test_abcdef123456",
+      RAZORPAY_KEY_SECRET: "secretvalue123",
+      RAZORPAY_PLAN_ID: "plan_ABCDEFGHIJKLMN",
+      RAZORPAY_WEBHOOK_SECRET: "whsecretvalue",
     })
     expect(report.notConfigured).toEqual([])
   })
@@ -248,6 +281,7 @@ describe("/api/health", () => {
       replies: false,
       sandboxes: false,
       errorTracking: false,
+      payments: false,
     })
   })
 

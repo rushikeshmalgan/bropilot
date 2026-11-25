@@ -33,6 +33,7 @@ export type Feature =
   | "web tools"
   | "sandboxes"
   | "error tracking"
+  | "payments"
 
 export const ENV_VARIABLES: EnvVariable[] = [
   {
@@ -184,6 +185,40 @@ export const ENV_VARIABLES: EnvVariable[] = [
     without: "no source maps are uploaded",
   },
   {
+    name: "RAZORPAY_KEY_ID",
+    kind: "optional",
+    scopes: ["web"],
+    purpose:
+      "Razorpay key ID (rzp_test_... or rzp_live_...); public, the checkout window needs it",
+    without: "the Pro plan can't be bought: the pricing page says payments aren't set up",
+    feature: "payments",
+  },
+  {
+    name: "RAZORPAY_KEY_SECRET",
+    kind: "optional",
+    scopes: ["web"],
+    purpose: "Razorpay key secret, paired with RAZORPAY_KEY_ID",
+    without: "the Pro plan can't be bought: the pricing page says payments aren't set up",
+    feature: "payments",
+  },
+  {
+    name: "RAZORPAY_PLAN_ID",
+    kind: "optional",
+    scopes: ["web"],
+    purpose: "ID of the Razorpay plan (plan_...) people subscribe to for Pro",
+    without: "the Pro plan can't be bought: the pricing page says payments aren't set up",
+    feature: "payments",
+  },
+  {
+    name: "RAZORPAY_WEBHOOK_SECRET",
+    kind: "optional",
+    scopes: ["web"],
+    purpose: "Secret Razorpay signs webhooks with (set when the webhook is added)",
+    without:
+      "webhooks are refused, so renewals, failed payments and cancellations never reach the app",
+    feature: "payments",
+  },
+  {
     name: "BILLING_PROVIDER",
     kind: "development",
     scopes: ["web"],
@@ -225,8 +260,19 @@ export function isUsableSecret(value: string | undefined): value is string {
   return Boolean(trimmed && /^[\x21-\x7e]+$/.test(trimmed))
 }
 
+// Variables whose values have a known shape. A value that doesn't fit counts
+// as not set: it would only fail later, with a less helpful error.
+const SHAPES: Record<string, RegExp> = {
+  RAZORPAY_KEY_ID: /^rzp_(test|live)_[A-Za-z0-9]+$/,
+  RAZORPAY_PLAN_ID: /^plan_[A-Za-z0-9]+$/,
+}
+
 // Whether a variable holds something the app can use.
-function isSet(name: string, env: Env) {
+export function isConfigured(name: string, env: Env = process.env): boolean {
+  const shape = SHAPES[name]
+  if (shape) {
+    return shape.test(env[name]?.trim() ?? "")
+  }
   if (name === "TRIGGER_SECRET_KEY") {
     // Replies need a secret key, not the CLI's personal access token.
     const key = env[name]?.trim()
@@ -234,7 +280,7 @@ function isSet(name: string, env: Env) {
       isUsableSecret(key) && key.startsWith("tr_") && !key.startsWith("tr_pat_")
     )
   }
-  if (name.endsWith("_API_KEY") || name.endsWith("_KEY")) {
+  if (name.endsWith("_KEY") || name.endsWith("_SECRET")) {
     return isUsableSecret(env[name])
   }
   return Boolean(env[name]?.trim())
@@ -258,16 +304,26 @@ export function checkEnvironment(
 
   const missingRequired = inScope
     .filter((variable) => variable.kind === "required")
-    .filter((variable) => !isSet(variable.name, env))
+    .filter((variable) => !isConfigured(variable.name, env))
     .map((variable) => variable.name)
 
-  const notConfigured = inScope
-    .filter((variable) => variable.feature && !isSet(variable.name, env))
-    .map((variable) => ({
-      feature: variable.feature as Feature,
-      variables: [variable.name],
-      without: variable.without ?? "",
-    }))
+  // One entry per feature that is off, naming every variable it still needs.
+  const notConfigured: EnvironmentReport["notConfigured"] = []
+  for (const variable of inScope) {
+    if (!variable.feature || isConfigured(variable.name, env)) {
+      continue
+    }
+    const entry = notConfigured.find((item) => item.feature === variable.feature)
+    if (entry) {
+      entry.variables.push(variable.name)
+    } else {
+      notConfigured.push({
+        feature: variable.feature,
+        variables: [variable.name],
+        without: variable.without ?? "",
+      })
+    }
+  }
 
   return { missingRequired, notConfigured }
 }
@@ -287,7 +343,7 @@ export function describeEnvironment(
   }
   for (const item of report.notConfigured) {
     lines.push(
-      `${item.feature} is off (${item.variables.join(", ")} is not set): ${item.without}.`
+      `${item.feature} is off (${item.variables.join(", ")} ${item.variables.length > 1 ? "are" : "is"} not set): ${item.without}.`
     )
   }
   return lines

@@ -1,9 +1,11 @@
 // Where the app gets its outside services from. Each one is used only when its
 // environment variable holds a usable value; otherwise the getter returns null
 // and the feature shows a "not configured" state instead of failing.
-import { isUsableSecret } from "@/lib/env"
+import { isConfigured, isUsableSecret } from "@/lib/env"
 import { daytonaProvider } from "@/lib/providers/daytona"
 import { firecrawlProvider, type WebProvider } from "@/lib/providers/firecrawl"
+import type { PaymentGateway } from "@/lib/providers/payments"
+import { razorpayGateway } from "@/lib/providers/razorpay"
 import { triggerRunQueue, type RunQueue } from "@/lib/providers/run-queue"
 import type { SandboxProvider } from "@/lib/providers/sandbox"
 
@@ -11,6 +13,9 @@ type Providers = {
   runQueue: RunQueue | null
   web: WebProvider | null
   sandbox: SandboxProvider | null
+  payments: PaymentGateway | null
+  // The secret Razorpay signs webhooks with.
+  webhookSecret: string | null
 }
 
 // Tests replace providers with in-memory fakes through this. The app itself
@@ -87,4 +92,37 @@ export function getSandboxProvider(): SandboxProvider | null {
     }
   }
   return daytona.provider
+}
+
+// Payments for the Pro plan (Razorpay), or null unless the key ID, key secret
+// and plan ID are all set and look right (see lib/env.ts).
+let razorpay: { identity: string; gateway: PaymentGateway } | null = null
+
+export function getPaymentGateway(): PaymentGateway | null {
+  if ("payments" in overrides) {
+    return overrides.payments ?? null
+  }
+
+  const names = ["RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_PLAN_ID"]
+  if (!names.every((name) => isConfigured(name))) {
+    return null
+  }
+  const keyId = process.env.RAZORPAY_KEY_ID!.trim()
+  const keySecret = process.env.RAZORPAY_KEY_SECRET!.trim()
+  const planId = process.env.RAZORPAY_PLAN_ID!.trim()
+
+  // One client per set of values, so it is made once.
+  const identity = `${keyId}|${keySecret}|${planId}`
+  if (razorpay?.identity !== identity) {
+    razorpay = { identity, gateway: razorpayGateway({ keyId, keySecret, planId }) }
+  }
+  return razorpay.gateway
+}
+
+// The webhook signing secret, or null when it isn't set.
+export function getWebhookSecret(): string | null {
+  if ("webhookSecret" in overrides) {
+    return overrides.webhookSecret ?? null
+  }
+  return usableSecret("RAZORPAY_WEBHOOK_SECRET")
 }
