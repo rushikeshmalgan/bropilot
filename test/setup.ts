@@ -15,7 +15,6 @@ for (const name of [
   "NEXT_PUBLIC_SENTRY_DSN",
   "SENTRY_AUTH_TOKEN",
   "BILLING_STUB_PLAN",
-  "BILLING_PROVIDER",
   "RAZORPAY_KEY_ID",
   "RAZORPAY_KEY_SECRET",
   "RAZORPAY_PLAN_ID",
@@ -30,22 +29,12 @@ vi.mock("next/cache", () => ({
   revalidateTag: () => {},
 }))
 
-// Clerk needs a real browser session. Tests choose who is signed in, and which
-// plans they hold, through test/helpers/session.ts instead; the app's own auth
-// checks run unchanged.
+// Clerk needs a real browser session. Tests choose who is signed in through
+// test/helpers/session.ts instead; the app's own auth checks run unchanged.
 vi.mock("@clerk/nextjs/server", async () => {
   const { session } = await import("./helpers/session")
 
-  const auth = async () => ({
-    userId: session.userId,
-    has: ({ plan }: { plan?: string }) => {
-      // A test can make the plan check fail, as it does when billing isn't set up.
-      if (session.plans.includes("__throws__")) {
-        throw new Error("Billing is not enabled")
-      }
-      return plan !== undefined && session.plans.includes(plan)
-    },
-  })
+  const auth = async () => ({ userId: session.userId })
   auth.protect = async () => {
     if (!session.userId) {
       throw new Error("Not signed in")

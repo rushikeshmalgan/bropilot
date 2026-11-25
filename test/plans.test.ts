@@ -15,9 +15,11 @@ import { startRun } from "@/lib/agent/start-run"
 import { computerTools } from "@/lib/agent/tools/computer"
 import { sandboxTools } from "@/lib/agent/tools/sandbox"
 import {
-  clerkPlanResolver,
   getPlan,
   overridePlanResolver,
+  planFor,
+  RENEWAL_GRACE_DAYS,
+  stubPlan,
 } from "@/lib/billing"
 import { removeBot } from "@/lib/bot-delete"
 import { db } from "@/lib/db"
@@ -46,7 +48,13 @@ import {
 import { apiError, fakeModel } from "./fakes/fake-model"
 import { fakeRunQueue } from "./fakes/fake-run-queue"
 import { fakeSandbox } from "./fakes/fake-sandbox"
-import { cleanupUser, createTestBot, setUsage, testUserId } from "./helpers/db"
+import {
+  cleanupUser,
+  createTestBot,
+  setSubscription,
+  setUsage,
+  testUserId,
+} from "./helpers/db"
 import { newChat, readChat, send, finishActiveRuns } from "./helpers/runs"
 import { signInAs, signOut } from "./helpers/session"
 
@@ -103,15 +111,79 @@ describe("plans and usage", () => {
   })
 
   describe("which plan a user is on", () => {
-    it("is Free by default and Pro on request in development", async () => {
+    const DAY = 24 * 60 * 60 * 1000
+    const NOW = new Date("2026-11-26T12:00:00Z")
+    const daysFromNow = (days: number) => new Date(NOW.getTime() + days * DAY)
+    const subscription = (values: Partial<Parameters<typeof planFor>[0] & object> = {}) => ({
+      status: "active" as const,
+      currentPeriodEnd: daysFromNow(20),
+      cancelAtPeriodEnd: false,
+      paymentFailedAt: null,
+      ...values,
+    })
+
+    it("is Pro while an active subscription's paid period lasts, with a few days' slack", () => {
+      expect(planFor(subscription(), NOW)).toBe("pro")
+      // The renewal's webhook is a day late: still Pro.
+      expect(planFor(subscription({ currentPeriodEnd: daysFromNow(-1) }), NOW)).toBe("pro")
+      // It never came: Free once the grace days are over, not Pro forever.
+      expect(
+        planFor(subscription({ currentPeriodEnd: daysFromNow(-RENEWAL_GRACE_DAYS) }), NOW)
+      ).toBe("free")
+      // An active subscription with no known period can't say how long it was paid for.
+      expect(planFor(subscription({ currentPeriodEnd: null }), NOW)).toBe("free")
+    })
+
+    it("keeps Pro for the grace days after a failed renewal, then is Free", () => {
+      expect(RENEWAL_GRACE_DAYS).toBe(3)
+      for (const status of ["pending", "halted"] as const) {
+        const failed = (days: number) =>
+          planFor(
+            subscription({ status, currentPeriodEnd: daysFromNow(-days), paymentFailedAt: daysFromNow(-days) }),
+            NOW
+          )
+        expect(failed(0), status).toBe("pro")
+        expect(failed(2.9), status).toBe("pro")
+        expect(failed(3), status).toBe("free")
+        expect(failed(10), status).toBe("free")
+      }
+    })
+
+    it("is Free with nothing paid, or no subscription at all", () => {
+      for (const status of ["created", "authenticated", "expired"] as const) {
+        expect(planFor(subscription({ status }), NOW), status).toBe("free")
+      }
+      expect(planFor(null, NOW)).toBe("free")
+      expect(planFor(undefined, NOW)).toBe("free")
+    })
+
+    it("reads the subscriptions table, and one person's row says nothing about another", async () => {
       overridePlanResolver(null)
-      expect(await getPlan("anyone")).toBe("free")
+      const user = newUser()
+      const other = newUser()
+      expect(await getPlan(user)).toBe("free")
+
+      await setSubscription(user, { status: "active" })
+      expect(await getPlan(user)).toBe("pro")
+      expect(await getPlan(other)).toBe("free")
+
+      await setSubscription(user, { status: "expired" })
+      expect(await getPlan(user)).toBe("free")
+    })
+
+    it("uses the development stand-in only when asked, and only outside production", async () => {
+      overridePlanResolver(null)
+      const user = newUser()
 
       vi.stubEnv("BILLING_STUB_PLAN", "pro")
-      expect(await getPlan("anyone")).toBe("pro")
+      expect(await getPlan(user)).toBe("pro")
 
+      // free forces Free even over a paid subscription; anything else is ignored.
+      await setSubscription(user, { status: "active" })
+      vi.stubEnv("BILLING_STUB_PLAN", "free")
+      expect(await getPlan(user)).toBe("free")
       vi.stubEnv("BILLING_STUB_PLAN", "enterprise")
-      expect(await getPlan("anyone")).toBe("free")
+      expect(await getPlan(user)).toBe("pro")
     })
 
     it("never honours the development stand-in in production", async () => {
@@ -120,54 +192,26 @@ describe("plans and usage", () => {
       vi.stubEnv("BILLING_STUB_PLAN", "pro")
       const user = newUser()
 
-      // Production reads Clerk. A user with no paid plan is Free whatever the
+      // Production reads the table. No subscription is Free, whatever the
       // leftover setting says.
-      signInAs(user, [])
+      expect(stubPlan()).toBeNull()
       expect(await getPlan(user)).toBe("free")
 
-      // And one with the paid plan is Pro, by Clerk's answer.
-      signInAs(user, ["pro"])
+      // A paid subscription is Pro, by the table's answer.
+      await setSubscription(user, { status: "active" })
       expect(await getPlan(user)).toBe("pro")
     })
 
-    it("reads Clerk Billing with has({ plan }) for the signed-in user only", async () => {
-      const user = newUser()
-      const other = newUser()
-
-      signInAs(user, ["pro"])
-      expect(await clerkPlanResolver.getPlan(user)).toBe("pro")
-      // Asked about someone else, there is nothing to read: Free.
-      expect(await clerkPlanResolver.getPlan(other)).toBe("free")
-
-      signInAs(user, ["some-other-plan"])
-      expect(await clerkPlanResolver.getPlan(user)).toBe("free")
-
-      signOut()
-      expect(await clerkPlanResolver.getPlan(user)).toBe("free")
-    })
-
-    it("falls back to Free, and says so in the log, when the check itself fails", async () => {
-      const logged = vi.spyOn(console, "error").mockImplementation(() => {})
-      const user = newUser()
-      signInAs(user, ["__throws__"])
-
-      expect(await clerkPlanResolver.getPlan(user)).toBe("free")
-      expect(logged).toHaveBeenCalledWith(
-        "Couldn't check the plan with Clerk:",
-        "Error"
-      )
-    })
-
-    it("can use the real check in development when asked to", async () => {
+    it("falls back to Free, and says so in the log, when the table can't be read", async () => {
       overridePlanResolver(null)
-      vi.stubEnv("BILLING_PROVIDER", "clerk")
-      vi.stubEnv("BILLING_STUB_PLAN", "pro")
-      const user = newUser()
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {})
+      vi.spyOn(db, "select").mockImplementation(() => {
+        throw new Error("connection refused")
+      })
 
-      signInAs(user, [])
-      expect(await getPlan(user)).toBe("free")
-      signInAs(user, ["pro"])
-      expect(await getPlan(user)).toBe("pro")
+      expect(await getPlan(newUser())).toBe("free")
+      expect(logged).toHaveBeenCalledWith("Couldn't read the plan:", "Error")
+      vi.restoreAllMocks()
     })
   })
 

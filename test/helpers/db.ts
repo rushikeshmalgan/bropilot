@@ -1,8 +1,16 @@
 import { eq, sql } from "drizzle-orm"
-import { nanoid } from "nanoid"
+import { customAlphabet, nanoid } from "nanoid"
 
 import { db } from "@/lib/db"
-import { bots, chats } from "@/lib/db/schema"
+import { bots, chats, subscriptions } from "@/lib/db/schema"
+
+// Razorpay-style IDs: a prefix and letters and digits only.
+const razorpayId = customAlphabet(
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
+  14
+)
+export const testSubscriptionId = () => `sub_${razorpayId()}`
+export const TEST_PLAN_ID = "plan_TESTPLAN000001"
 
 // A user ID no real account has, so test rows can't mix with real ones.
 export function testUserId() {
@@ -38,6 +46,29 @@ export async function setUsage(
       input_tokens = excluded.input_tokens,
       output_tokens = excluded.output_tokens
   `)
+}
+
+// Gives a test user a subscription row directly, as the webhooks would. By
+// default an active one, paid for the next 20 days.
+export async function setSubscription(
+  userId: string,
+  values: Partial<Omit<typeof subscriptions.$inferInsert, "userId">> = {}
+) {
+  const row = {
+    razorpaySubscriptionId: testSubscriptionId(),
+    razorpayPlanId: TEST_PLAN_ID,
+    status: "active" as const,
+    currentPeriodEnd: new Date(Date.now() + 20 * 24 * 60 * 60 * 1000),
+    cancelAtPeriodEnd: false,
+    paymentFailedAt: null,
+    lastEventAt: null,
+    ...values,
+  }
+  await db
+    .insert(subscriptions)
+    .values({ userId, ...row })
+    .onConflictDoUpdate({ target: subscriptions.userId, set: { ...row, updatedAt: new Date() } })
+  return row
 }
 
 export async function createTestBot(

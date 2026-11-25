@@ -219,12 +219,6 @@ export const ENV_VARIABLES: EnvVariable[] = [
     feature: "payments",
   },
   {
-    name: "BILLING_PROVIDER",
-    kind: "development",
-    scopes: ["web"],
-    purpose: "Set to `clerk` to check plans with Clerk Billing instead of the stand-in",
-  },
-  {
     name: "BILLING_STUB_PLAN",
     kind: "development",
     scopes: ["web"],

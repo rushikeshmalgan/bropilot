@@ -1,45 +1,86 @@
 // Which plan a user is on. Everything else asks getPlan and never looks at
 // billing directly.
 //
-// There are two sources:
-// - Clerk Billing, read with has({ plan }) on the user's session. This is the
-//   real one and the only one used in production.
-// - A stand-in for development: Free, or Pro when BILLING_STUB_PLAN=pro. It is
-//   never used when NODE_ENV is "production", whatever the variable says, so a
-//   leftover setting can't hand out Pro on a live server.
+// The plan comes from the person's row in `subscriptions`: their Razorpay
+// subscription, kept current by Razorpay's webhooks (lib/subscriptions.ts).
+// planFor below is the whole rule. It reads only the database, so it works
+// anywhere, with or without the person's session.
 //
-// Clerk's check needs the user's own session, so getPlan only works inside a
-// request (a route, a server action or a page). Background work doesn't call
-// it: the plan is read when a reply is started and saved on the run.
-import { auth } from "@clerk/nextjs/server"
+// A development stand-in overrides it outside production: BILLING_STUB_PLAN=pro
+// (or free) acts as that plan. It is never read when NODE_ENV is "production",
+// whatever the variable says, so a leftover setting can't hand out Pro on a
+// live server.
+//
+// Before Razorpay, plans came from Clerk Billing (has({ plan: "pro" })). That
+// path is gone; nothing reads Clerk for plans any more.
+import { eq } from "drizzle-orm"
 
+import { db } from "@/lib/db"
+import { subscriptions, type Subscription } from "@/lib/db/schema"
 import type { PlanId } from "@/lib/plans"
 
-// The slug of the paid plan in the Clerk dashboard (Billing > Plans).
-export const CLERK_PRO_PLAN_SLUG = "pro"
+// How long Pro lasts after a renewal fails, while Razorpay retries the charge
+// (UPI and cards: once a day for three days, then the subscription halts).
+// Also the slack after the end of a paid period, so a renewal that went
+// through but whose webhook is late doesn't drop anyone to Free.
+export const RENEWAL_GRACE_DAYS = 3
+const GRACE_MS = RENEWAL_GRACE_DAYS * 24 * 60 * 60 * 1000
+
+type SubscriptionState = Pick<
+  Subscription,
+  "status" | "currentPeriodEnd" | "cancelAtPeriodEnd" | "paymentFailedAt"
+>
+
+// The plan a subscription gives at a moment.
+export function planFor(
+  subscription: SubscriptionState | null | undefined,
+  now: Date = new Date()
+): PlanId {
+  if (!subscription) {
+    return "free"
+  }
+  const time = now.getTime()
+  const end = subscription.currentPeriodEnd?.getTime()
+
+  switch (subscription.status) {
+    case "active":
+      // Paid up to `end`. The next payment's webhook moves `end` forward; if
+      // it never arrives, Pro stops GRACE after the end instead of lasting
+      // forever. An active subscription with no known period isn't Pro: it
+      // can't be told how long it was paid for.
+      return end !== undefined && time < end + GRACE_MS ? "pro" : "free"
+    case "pending":
+    case "halted": {
+      // A renewal failed. Razorpay keeps retrying (pending) and then gives up
+      // (halted); either way Pro lasts GRACE from the first failure.
+      const failed = subscription.paymentFailedAt?.getTime()
+      return failed !== undefined && time < failed + GRACE_MS ? "pro" : "free"
+    }
+    default:
+      // created and authenticated: nothing paid yet. expired: never paid.
+      // cancelled, completed and paused: no longer paying.
+      return "free"
+  }
+}
 
 export interface PlanResolver {
   getPlan(userId: string): Promise<PlanId>
 }
 
-// Reads the plan from Clerk Billing. Written from Clerk's billing guide:
-// `const { has } = await auth()` then `has({ plan: "<slug>" })`.
-export const clerkPlanResolver: PlanResolver = {
+// The real source: the person's subscription row.
+export const subscriptionPlanResolver: PlanResolver = {
   async getPlan(userId) {
-    const session = await auth()
-
-    // has() describes the signed-in user. If someone asks about another user,
-    // there is nothing to read, so they get the lowest plan.
-    if (session.userId !== userId) {
-      return "free"
-    }
-
     try {
-      return session.has({ plan: CLERK_PRO_PLAN_SLUG }) ? "pro" : "free"
+      const [row] = await db
+        .select()
+        .from(subscriptions)
+        .where(eq(subscriptions.userId, userId))
+        .limit(1)
+      return planFor(row)
     } catch (error) {
-      // Billing not enabled, or Clerk unreachable: Free, never Pro.
+      // The database couldn't be asked: Free, never Pro.
       console.error(
-        "Couldn't check the plan with Clerk:",
+        "Couldn't read the plan:",
         error instanceof Error ? error.name : "unknown error"
       )
       return "free"
@@ -47,11 +88,13 @@ export const clerkPlanResolver: PlanResolver = {
   },
 }
 
-// The development stand-in.
-export const stubPlanResolver: PlanResolver = {
-  async getPlan() {
-    return process.env.BILLING_STUB_PLAN === "pro" ? "pro" : "free"
-  },
+// The development stand-in, or null when it doesn't apply.
+export function stubPlan(env: Record<string, string | undefined> = process.env): PlanId | null {
+  if (env.NODE_ENV === "production") {
+    return null
+  }
+  const value = env.BILLING_STUB_PLAN?.trim()
+  return value === "pro" || value === "free" ? value : null
 }
 
 // Tests replace the resolver through this. The app itself never calls it.
@@ -61,19 +104,9 @@ export function overridePlanResolver(resolver: PlanResolver | null) {
   override = resolver
 }
 
-function activeResolver(): PlanResolver {
-  if (override) {
-    return override
-  }
-  if (process.env.NODE_ENV === "production") {
-    return clerkPlanResolver
-  }
-  // In development the real check can be turned on to try it.
-  return process.env.BILLING_PROVIDER === "clerk"
-    ? clerkPlanResolver
-    : stubPlanResolver
-}
-
 export async function getPlan(userId: string): Promise<PlanId> {
-  return activeResolver().getPlan(userId)
+  if (override) {
+    return override.getPlan(userId)
+  }
+  return stubPlan() ?? subscriptionPlanResolver.getPlan(userId)
 }
