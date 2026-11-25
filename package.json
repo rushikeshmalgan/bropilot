@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "check:env": "tsx scripts/check-env.ts",
     "db:push": "drizzle-kit push",
+    "db:verify": "tsx scripts/db-verify.ts",
     "db:studio": "drizzle-kit studio",
     "test": "vitest run"
   },
@@ -59,6 +60,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.3.16",
     "@tailwindcss/postcss": "^4",
     "@trigger.dev/build": "4.8.3",
     "@types/node": "^20",
