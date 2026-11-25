@@ -102,7 +102,7 @@ public/           Static assets; public/bots holds the 50 bot face images (SVG)
 src/trigger/      Trigger.dev tasks; execute-run.ts wraps lib/agent/execute-run.ts
 test/             Vitest tests; test/fakes holds in-memory stand-ins (fake model, fake run queue, fake web, fake sandbox with a fake desktop), test/helpers the database and sign-in helpers
 scripts/          Scripts run by hand with `npx tsx`: smoke checks against real services; scripts/env.ts loads .env.local for them
-docs/             Design notes: `docs/computer-use.md` covers the desktop's states, who can see the screen, the threat model, and what is still unproven; `docs/database.md` is how to change the schema in development and production
+docs/             Design notes: `docs/computer-use.md` covers the desktop's states, who can see the screen, the threat model, and what is still unproven; `docs/database.md` is how to change the schema in development and production; `docs/launch-checklist.md` lists every environment variable production needs, where each is set, and the go/no-go checks before launch
 proxy.ts          Clerk middleware (Next.js proxy)
 instrumentation.ts, instrumentation-client.ts, sentry.server.config.ts, sentry.edge.config.ts   Start Sentry (server, browser, edge) when a DSN is set
 neon.ts           Neon configuration (services and branch policy)
@@ -114,7 +114,7 @@ vitest.config.ts  Vitest configuration
 
 ## Deployment
 
-Live on Vercel: https://bro-pilot.vercel.app (project `bro-pilot`).
+Live on Vercel: https://bro-pilot.vercel.app (project `bro-pilot`). Before real users: work through `docs/launch-checklist.md`.
 
 Deploys are made with the Vercel CLI from a clean copy of a commit. The project isn't connected to GitHub yet, so a push doesn't deploy on its own; connect the repository in Vercel > Settings > Git to change that. For now `TRIGGER_SECRET_KEY` on Vercel is the Trigger.dev Development key, so live replies are written only while `npx trigger.dev@latest dev` is running on the developer's machine: the production worker can't be deployed yet, because Trigger.dev answers "Deployments are not available for this organization" for this account.
 

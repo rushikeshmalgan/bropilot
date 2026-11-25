@@ -76,6 +76,23 @@ describe("the list of environment variables", () => {
     expect(missing).toEqual([])
   })
 
+  it("is mirrored in the launch checklist, each in a row that says where it is set", () => {
+    const checklist = readFileSync(path.join(ROOT, "docs", "launch-checklist.md"), "utf8")
+    const rows = checklist.split("\n").filter((line) => line.startsWith("| `"))
+    for (const variable of ENV_VARIABLES) {
+      const row = rows.find((line) => line.startsWith(`| \`${variable.name}\` |`))
+      expect(row, `${variable.name} has no row in docs/launch-checklist.md`).toBeDefined()
+      // Where it goes: a place, or a plain "never".
+      expect(row, variable.name).toMatch(/Vercel|Trigger\.dev|Your machine|Nowhere/)
+    }
+    // Development-only variables are marked as never set in production.
+    for (const variable of ENV_VARIABLES.filter((v) => v.kind === "development" && v.scopes.includes("web"))) {
+      expect(rows.find((line) => line.startsWith(`| \`${variable.name}\` |`)), variable.name).toContain(
+        "Never in production"
+      )
+    }
+  })
+
   it("has no duplicates, and says where each variable is needed", () => {
     const names = ENV_VARIABLES.map((variable) => variable.name)
     expect(new Set(names).size).toBe(names.length)
