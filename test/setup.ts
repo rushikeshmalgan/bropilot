@@ -49,7 +49,10 @@ vi.mock("@clerk/nextjs/server", async () => {
     return { userId: session.userId }
   }
 
-  return { auth }
+  // proxy.ts calls clerkMiddleware() when it loads; tests only read its config.
+  const clerkMiddleware = () => () => undefined
+
+  return { auth, clerkMiddleware }
 })
 
 // Most tests are about something other than plans, so they run as Pro: every
