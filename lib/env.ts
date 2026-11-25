@@ -211,6 +211,8 @@ export const FRAMEWORK_VARIABLES = [
   "NEXT_PHASE",
   "CI",
   "PORT",
+  // Set by Vercel: "production", "preview" or "development".
+  "VERCEL_ENV",
 ]
 
 type Env = Record<string, string | undefined>

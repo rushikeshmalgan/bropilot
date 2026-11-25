@@ -44,6 +44,8 @@ const nextConfig: NextConfig = {
             process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
           ),
           sentryDsn: process.env.NEXT_PUBLIC_SENTRY_DSN ?? dsn,
+          // Vercel sets this; preview deployments load Vercel's toolbar.
+          preview: process.env.VERCEL_ENV === "preview",
         }),
       },
     ]

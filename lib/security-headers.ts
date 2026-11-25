@@ -24,6 +24,8 @@ type Options = {
   clerkHost?: string | null
   // The Sentry DSN, to allow its ingest host (the DSN is not a secret).
   sentryDsn?: string | null
+  // A Vercel preview deployment, which loads Vercel's toolbar.
+  preview?: boolean
 }
 
 // The host Clerk's browser code talks to is written into the publishable key:
@@ -59,13 +61,46 @@ export const ENFORCED_CSP = [
   "object-src 'none'",
 ].join("; ")
 
+// Hosts each outside service needs, from its own CSP documentation (read on
+// 2026-11-25; docs/csp.md has the sources) and from what a real browser loaded.
+// Vercel Web Analytics and Speed Insights need nothing here: they are served
+// from the app's own domain (/_vercel/...), which 'self' covers.
+const CLERK = {
+  // Bot protection on sign-in and sign-up. Its probes use several ports on
+  // purpose (seen in the browser: 443, 8443, 18443, 2082, 992).
+  protect: "https://*.protect.clerk.com",
+  protectAnyPort: "https://*.protect.clerk.com:*",
+  challenge: "https://challenges.cloudflare.com",
+  images: "https://img.clerk.com",
+  telemetry: ["https://clerk-telemetry.com", "https://*.clerk-telemetry.com"],
+}
+// Stripe, which Clerk Billing's checkout uses for the card form.
+const STRIPE = {
+  scripts: ["https://js.stripe.com", "https://*.js.stripe.com"],
+  api: "https://api.stripe.com",
+  // 3-D Secure and other redirect-based payment steps.
+  hooks: "https://hooks.stripe.com",
+  images: "https://*.stripe.com",
+}
+// Address autocomplete in checkout (Clerk's and Stripe's own policies list it).
+const GOOGLE_MAPS = "https://maps.googleapis.com"
+const TRIGGER = ["https://api.trigger.dev", "wss://api.trigger.dev"]
+// The bot's screen viewer. Each address is <port>-<token>.daytonaproxy01.eu
+// (checked against the real service on 2026-11-25). A different Daytona region
+// may use another domain: the report-only policy would show it.
+export const DAYTONA_VIEWER = "https://*.daytonaproxy01.eu"
+// The Vercel toolbar, which Vercel adds to preview deployments only.
+const VERCEL_TOOLBAR = "https://vercel.live"
+
 export function reportOnlyCsp({
   production,
   clerkHost,
   sentryDsn,
+  preview = false,
 }: Options): string {
   const clerk = clerkHost ? [`https://${clerkHost}`] : []
   const sentry = sentryHostFromDsn(sentryDsn)
+  const toolbar = preview ? [VERCEL_TOOLBAR] : []
 
   const directives: Record<string, string[]> = {
     "default-src": ["'self'"],
@@ -77,28 +112,37 @@ export function reportOnlyCsp({
       "'unsafe-inline'",
       ...(production ? [] : ["'unsafe-eval'"]),
       ...clerk,
-      // Clerk's bot protection on the sign-in and sign-up pages.
-      "https://cdn.protect.clerk.com",
-      "https://challenges.cloudflare.com",
+      CLERK.protect,
+      CLERK.challenge,
+      ...STRIPE.scripts,
+      GOOGLE_MAPS,
+      ...toolbar,
     ],
     "style-src": ["'self'", "'unsafe-inline'"],
-    "img-src": ["'self'", "data:", "blob:", "https://img.clerk.com"],
+    "img-src": ["'self'", "data:", "blob:", CLERK.images, STRIPE.images],
     "font-src": ["'self'", "data:"],
     "connect-src": [
       "'self'",
       ...clerk,
-      "https://clerk-telemetry.com",
-      // Clerk's bot protection probes several ports on purpose (seen in the
-      // browser: 443, 8443, 18443, 2082, 992).
-      "https://*.client.protect.clerk.com:*",
+      ...CLERK.telemetry,
+      CLERK.protectAnyPort,
+      CLERK.images,
+      STRIPE.api,
+      GOOGLE_MAPS,
       // Live updates from Trigger.dev while a reply is written.
-      "https://api.trigger.dev",
-      "wss://api.trigger.dev",
+      ...TRIGGER,
       ...(sentry ? [`https://${sentry}`] : []),
+      ...toolbar,
     ],
-    // The screen viewer is a page from the sandbox provider, so its host isn't
-    // known here; any https page is reported as allowed until it is checked.
-    "frame-src": ["'self'", "https://challenges.cloudflare.com", "https:"],
+    "frame-src": [
+      "'self'",
+      CLERK.challenge,
+      CLERK.protect,
+      ...STRIPE.scripts,
+      STRIPE.hooks,
+      DAYTONA_VIEWER,
+      ...toolbar,
+    ],
     "worker-src": ["'self'", "blob:"],
     "frame-ancestors": ["'none'"],
     "base-uri": ["'self'"],
@@ -118,8 +162,10 @@ export function securityHeaders(options: Options): Header[] {
     { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
     {
       key: "Permissions-Policy",
-      value:
-        "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()",
+      // payment is allowed for Stripe's frames only: Apple Pay and Google Pay
+      // in Clerk Billing's checkout use the browser's payment API from inside
+      // them. payment=() (nobody) would quietly turn those buttons off.
+      value: `camera=(), microphone=(), geolocation=(), payment=(self "${STRIPE.scripts[0]}"), usb=(), interest-cohort=()`,
     },
     { key: "Content-Security-Policy", value: ENFORCED_CSP },
     {
