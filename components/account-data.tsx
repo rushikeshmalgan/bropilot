@@ -14,6 +14,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Button, buttonVariants } from "@/components/ui/button"
+import { LegalLinks } from "@/components/legal-page"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { DELETE_ACCOUNT_CONFIRMATION } from "@/lib/account-confirm"
@@ -96,6 +97,8 @@ export function AccountData() {
             </p>
           )}
         </section>
+
+        <LegalLinks />
       </div>
 
       <AlertDialog open={confirming} onOpenChange={setConfirming}>
