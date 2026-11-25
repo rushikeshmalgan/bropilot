@@ -11,10 +11,11 @@
 // memory paths per bot. The temporary database is deleted at the end.
 //
 // To check against a real fresh Neon branch instead, see docs/database.md.
-import { execFileSync } from "node:child_process"
+import { execFile } from "node:child_process"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
+import { promisify } from "node:util"
 
 import { PGlite } from "@electric-sql/pglite"
 
@@ -47,7 +48,10 @@ export async function verifySchema(log: (line: string) => void = console.log) {
     // (a Windows path with backslashes matches nothing).
     const root = process.cwd()
     const slashes = (p: string) => p.replace(/\\/g, "/")
-    execFileSync(
+    // Not execFileSync: a synchronous child process blocks the caller's event
+    // loop for as long as drizzle-kit runs, and inside the test runner that
+    // starved Vitest's own messages until they timed out.
+    await promisify(execFile)(
       process.execPath,
       [
         path.join(root, "node_modules", "drizzle-kit", "bin.cjs"),
@@ -58,7 +62,7 @@ export async function verifySchema(log: (line: string) => void = console.log) {
         `--schema=${slashes(path.join(root, "lib", "db", "schema.ts"))}`,
         "--force",
       ],
-      { stdio: "pipe", cwd: dir }
+      { cwd: dir, timeout: 150_000 }
     )
     log("ok   drizzle-kit push applied the schema to an empty database")
 
