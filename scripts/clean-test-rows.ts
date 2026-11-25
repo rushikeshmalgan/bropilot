@@ -27,6 +27,10 @@ async function main() {
     sql`delete from usage where user_id like 'test\\_%' or user_id like 'smoke\\_%'`
   )
 
+  await db.execute(
+    sql`delete from subscriptions where user_id like 'test\\_%' or user_id like 'smoke\\_%'`
+  )
+
   console.log(
     `Removed ${removedChats.length} chat(s) and ${removedBots.length} bot(s) left by tests.`
   )

@@ -26,12 +26,14 @@ function fail(message: string): never {
 // The tables the app uses. A table missing after the push means the schema
 // and this list disagree.
 export const EXPECTED_TABLES = [
+  "billing_events",
   "bot_memory_files",
   "bots",
   "chat_bots",
   "chats",
   "messages",
   "runs",
+  "subscriptions",
   "usage",
 ]
 
@@ -89,6 +91,8 @@ export async function verifySchema(log: (line: string) => void = console.log) {
         insert into runs (id, chat_id, bot_id, user_message_id, assistant_message_id) values ('r1', 'c1', 'b1', 'm1', 'a1');
         insert into bot_memory_files (bot_id, path, content) values ('b1', 'index.md', 'notes');
         insert into usage (user_id, month, runs) values ('u1', '2026-11', 1);
+        insert into subscriptions (user_id, razorpay_subscription_id, razorpay_plan_id, status) values ('u1', 'sub_1', 'plan_1', 'created');
+        insert into billing_events (id, event) values ('evt_1', 'subscription.activated');
       `)
       log("ok   rows can be written to every table")
 
@@ -113,6 +117,14 @@ export async function verifySchema(log: (line: string) => void = console.log) {
       await refused(
         "insert into bot_memory_files (bot_id, path, content) values ('b1', 'index.md', 'again')",
         "a second memory file with the same path is refused"
+      )
+      await refused(
+        "insert into subscriptions (user_id, razorpay_subscription_id, razorpay_plan_id, status) values ('u2', 'sub_1', 'plan_1', 'created')",
+        "a Razorpay subscription can belong to one person only"
+      )
+      await refused(
+        "insert into billing_events (id, event) values ('evt_1', 'subscription.activated')",
+        "a webhook event is recorded once"
       )
 
       // Once the reply has finished, the next one may start.

@@ -14,6 +14,7 @@ export async function cleanupUser(userId: string) {
   await db.delete(chats).where(eq(chats.userId, userId))
   await db.delete(bots).where(eq(bots.userId, userId))
   await db.execute(sql`delete from usage where user_id = ${userId}`)
+  await db.execute(sql`delete from subscriptions where user_id = ${userId}`)
 }
 
 // Writes a user's usage for a month directly, for tests that start from a

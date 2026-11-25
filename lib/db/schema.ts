@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm"
 import {
+  boolean,
   index,
   integer,
   jsonb,
@@ -10,6 +11,9 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core"
 import { nanoid } from "nanoid"
+
+// A type-only import: it disappears when drizzle-kit loads this file.
+import type { SubscriptionStatus } from "@/lib/providers/payments"
 
 export const bots = pgTable(
   "bots",
@@ -235,3 +239,58 @@ export const botMemoryFiles = pgTable(
 )
 
 export type BotMemoryFile = typeof botMemoryFiles.$inferSelect
+
+// A person's Pro subscription with Razorpay: one row per person, for their
+// latest subscription. Razorpay holds the record of what was paid; this row is
+// what the app reads to decide the plan (lib/billing.ts). Razorpay's webhooks
+// keep it current, and the app also asks Razorpay directly after a checkout.
+// No card or UPI details exist anywhere in it: Razorpay never sends them.
+export const subscriptions = pgTable("subscriptions", {
+  // Clerk user ID
+  userId: text("user_id").primaryKey(),
+  // Set by Razorpay once the first payment is made (cust_...).
+  razorpayCustomerId: text("razorpay_customer_id"),
+  // sub_... A webhook is matched to a person through this, never through
+  // anything the webhook says about who it is for.
+  razorpaySubscriptionId: text("razorpay_subscription_id").notNull().unique(),
+  // The plan it was made for (plan_...), so a subscription made for an old
+  // plan isn't reused for a new one.
+  razorpayPlanId: text("razorpay_plan_id").notNull(),
+  status: text("status").$type<SubscriptionStatus>().notNull(),
+  // The end of the billing cycle paid for.
+  currentPeriodEnd: timestamp("current_period_end", { withTimezone: true }),
+  // The person cancelled: nothing more is charged, and Pro ends at
+  // currentPeriodEnd.
+  cancelAtPeriodEnd: boolean("cancel_at_period_end").notNull().default(false),
+  // When a renewal first failed. Pro lasts a few days past it (lib/billing.ts);
+  // cleared when a payment goes through.
+  paymentFailedAt: timestamp("payment_failed_at", { withTimezone: true }),
+  // When the newest Razorpay event applied here happened, by Razorpay's
+  // clock. An older event that arrives late is ignored.
+  lastEventAt: timestamp("last_event_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+})
+
+export type Subscription = typeof subscriptions.$inferSelect
+
+// Razorpay webhook events already handled, by Razorpay's event ID (the
+// x-razorpay-event-id header). Razorpay delivers at least once, so the same
+// event can arrive again; one found here is skipped. Rows older than a week
+// are removed: Razorpay stops retrying an event after 24 hours.
+export const billingEvents = pgTable(
+  "billing_events",
+  {
+    id: text("id").primaryKey(),
+    // subscription.charged and so on.
+    event: text("event").notNull(),
+    receivedAt: timestamp("received_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [index("billing_events_received_at_idx").on(table.receivedAt)]
+)

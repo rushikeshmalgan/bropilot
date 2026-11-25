@@ -13,6 +13,6 @@ describe("the database schema", () => {
 
     expect(lines).toContain("ok   drizzle-kit push applied the schema to an empty database")
     expect(lines).toContain(`ok   all ${EXPECTED_TABLES.length} tables exist`)
-    expect(lines.filter((line) => line.startsWith("ok   "))).toHaveLength(8)
+    expect(lines.filter((line) => line.startsWith("ok   "))).toHaveLength(10)
   }, 180_000)
 })
