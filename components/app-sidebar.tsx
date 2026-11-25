@@ -5,7 +5,7 @@ import { Suspense } from "react"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import { Show, UserButton } from "@clerk/nextjs"
-import { PlusIcon, SearchIcon, UsersIcon } from "lucide-react"
+import { DownloadIcon, PlusIcon, SearchIcon, UsersIcon } from "lucide-react"
 
 import { BotAvatar } from "@/components/bot-avatar"
 import { useBotDialogs } from "@/components/bot-dialogs"
@@ -264,7 +264,16 @@ export function AppSidebar() {
                     "text-sm font-normal text-sidebar-foreground group-data-[collapsible=icon]:hidden",
                 },
               }}
-            />
+            >
+              <UserButton.MenuItems>
+                {/* Download or delete everything the app holds for them. */}
+                <UserButton.Link
+                  label="Your data"
+                  labelIcon={<DownloadIcon className="size-4" />}
+                  href="/account"
+                />
+              </UserButton.MenuItems>
+            </UserButton>
           </Show>
         </Suspense>
       </SidebarFooter>

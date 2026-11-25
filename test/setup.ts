@@ -52,7 +52,20 @@ vi.mock("@clerk/nextjs/server", async () => {
   // proxy.ts calls clerkMiddleware() when it loads; tests only read its config.
   const clerkMiddleware = () => () => undefined
 
-  return { auth, clerkMiddleware }
+  // Account deletion asks Clerk to delete the user. Tests record it instead.
+  const clerkClient = async () => ({
+    users: {
+      deleteUser: async (id: string) => {
+        if (session.clerkDeleteFails) {
+          throw new Error("Clerk is unreachable")
+        }
+        session.deletedClerkUsers.push(id)
+        return { id, deleted: true }
+      },
+    },
+  })
+
+  return { auth, clerkMiddleware, clerkClient }
 })
 
 // Most tests are about something other than plans, so they run as Pro: every

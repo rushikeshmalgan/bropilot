@@ -1,6 +1,6 @@
 "use server"
 
-import { auth } from "@clerk/nextjs/server"
+import { auth, clerkClient } from "@clerk/nextjs/server"
 import { revalidatePath } from "next/cache"
 
 import {
@@ -9,6 +9,8 @@ import {
   getRunWithMessage,
 } from "@/lib/agent/run-store"
 import { liveAccess } from "@/lib/agent/start-run"
+import { deleteUserData } from "@/lib/account"
+import { DELETE_ACCOUNT_CONFIRMATION } from "@/lib/account-confirm"
 import {
   MAX_CHATS_PER_USER,
   MAX_GROUP_BOTS,
@@ -459,3 +461,49 @@ export async function deleteBot(
   return { ok: true }
 }
 
+
+// --- The user's own account ---
+
+// Deletes the signed-in user's account: every bot with its sandbox and memory,
+// every chat with its messages and replies, their usage, and then their Clerk
+// sign-in account. `confirmation` must be the word the Account page asks them
+// to type, so a stray call can't delete anything.
+export async function deleteMyAccount(
+  confirmation: string
+): Promise<{ ok: true } | { error: string }> {
+  const { userId } = await auth()
+  if (!userId) {
+    return { error: "You need to be signed in." }
+  }
+  const slow = tooFast(userId)
+  if (slow) {
+    return slow
+  }
+  if (confirmation !== DELETE_ACCOUNT_CONFIRMATION) {
+    return { error: `Type ${DELETE_ACCOUNT_CONFIRMATION} to confirm.` }
+  }
+
+  const result = await deleteUserData(userId)
+  if (!result.ok) {
+    return { error: result.error }
+  }
+
+  // The data is gone; now the sign-in account. If Clerk can't be reached the
+  // person is told, and can try again (there is nothing left to delete here).
+  try {
+    const client = await clerkClient()
+    await client.users.deleteUser(userId)
+  } catch (error) {
+    console.error(
+      "Couldn't delete the Clerk user:",
+      error instanceof Error ? error.name : "unknown error"
+    )
+    return {
+      error:
+        "Your bots, chats and notes are deleted, but your sign-in account couldn't be closed. Try again in a moment.",
+    }
+  }
+
+  revalidatePath("/", "layout")
+  return { ok: true }
+}
