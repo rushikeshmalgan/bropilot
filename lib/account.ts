@@ -4,6 +4,7 @@
 import { and, asc, eq, inArray, sql } from "drizzle-orm"
 
 import { cancelRun } from "@/lib/agent/run-store"
+import { planFor } from "@/lib/billing"
 import { textOfParts } from "@/lib/chat-types"
 import { db } from "@/lib/db"
 import {
@@ -14,11 +15,14 @@ import {
   chats,
   messages,
   runs,
+  subscriptions,
   usage,
 } from "@/lib/db/schema"
 import { getSandboxProvider } from "@/lib/providers"
 import type { SandboxProvider } from "@/lib/providers/sandbox"
+import { FINISHED_STATUSES } from "@/lib/providers/payments"
 import { deleteBotSandbox, isPending } from "@/lib/sandbox"
+import { cancelSubscriptionFor, getSubscription } from "@/lib/subscriptions"
 
 export type DeletedCounts = {
   bots: number
@@ -28,6 +32,9 @@ export type DeletedCounts = {
   memoryFiles: number
   usageRows: number
   sandboxes: number
+  // The subscription row (0 or 1). A live subscription is cancelled at
+  // Razorpay before it goes.
+  subscriptions: number
 }
 
 export type DeleteUserDataResult =
@@ -39,10 +46,13 @@ async function count(query: Promise<{ n: number }[]>) {
 }
 
 // Deletes everything the user has: their bots (with their sandboxes and
-// memory), all their chats (with messages and runs, one-on-one and group) and
-// their usage rows. Sandboxes go first, at the provider: if one can't be
-// removed, nothing in the database is deleted, so no sandbox is ever left
-// running with nothing pointing at it. The rest goes in one transaction.
+// memory), all their chats (with messages and runs, one-on-one and group),
+// their usage rows and their subscription row. A live subscription is
+// cancelled at Razorpay first: if that fails, nothing is deleted, so nobody
+// is ever charged for an account that is gone. Sandboxes go next, at the
+// provider: if one can't be removed, nothing in the database is deleted, so
+// no sandbox is ever left running with nothing pointing at it. The rest goes
+// in one transaction.
 export async function deleteUserData(
   userId: string,
   deps: { provider?: SandboxProvider | null } = {}
@@ -66,7 +76,22 @@ export async function deleteUserData(
     await cancelRun(userId, run.id)
   }
 
-  // 2. Every bot's sandbox, at the provider.
+  // 2. The subscription, at Razorpay, so no further payment can be taken.
+  const subscription = await getSubscription(userId)
+  let subscriptionCancelled = false
+  if (subscription && !FINISHED_STATUSES.includes(subscription.status)) {
+    const cancelled = await cancelSubscriptionFor(userId)
+    if (!cancelled.ok) {
+      return {
+        ok: false,
+        error:
+          "Your subscription couldn't be cancelled, so nothing was deleted. Try again in a moment.",
+      }
+    }
+    subscriptionCancelled = true
+  }
+
+  // 3. Every bot's sandbox, at the provider.
   const userBots = await db
     .select({ id: bots.id, sandboxId: bots.sandboxId })
     .from(bots)
@@ -78,8 +103,9 @@ export async function deleteUserData(
     if (!removed.ok && removed.code !== "not_found") {
       return {
         ok: false,
-        error:
-          "One of your bots' sandboxes couldn't be removed, so nothing was deleted. Try again in a moment.",
+        error: subscriptionCancelled
+          ? "Your subscription is cancelled, but one of your bots' sandboxes couldn't be removed, so nothing else was deleted. Try again in a moment."
+          : "One of your bots' sandboxes couldn't be removed, so nothing was deleted. Try again in a moment.",
       }
     }
     if (removed.ok && removed.removedId) {
@@ -87,7 +113,7 @@ export async function deleteUserData(
     }
   }
 
-  // 3. What is about to go, for the person's confirmation.
+  // 4. What is about to go, for the person's confirmation.
   const userChats = db
     .select({ id: chats.id })
     .from(chats)
@@ -104,15 +130,19 @@ export async function deleteUserData(
       count(db.select({ n: sql<number>`count(*)::int` }).from(usage).where(eq(usage.userId, userId))),
     ])
 
-  // 4. One transaction. Deleting chats takes their messages, runs and
+  // 5. One transaction. Deleting chats takes their messages, runs and
   //    participants with them; deleting bots takes their memory.
-  const [, deletedBots] = await db.batch([
+  const [, deletedBots, , deletedSubscriptions] = await db.batch([
     db.delete(chats).where(eq(chats.userId, userId)),
     db
       .delete(bots)
       .where(eq(bots.userId, userId))
       .returning({ id: bots.id, sandboxId: bots.sandboxId }),
     db.delete(usage).where(eq(usage.userId, userId)),
+    db
+      .delete(subscriptions)
+      .where(eq(subscriptions.userId, userId))
+      .returning({ userId: subscriptions.userId }),
   ])
 
   // A reply may have made a sandbox after step 2. Its ID was on the bot's row
@@ -145,6 +175,7 @@ export async function deleteUserData(
       memoryFiles: memoryCount,
       usageRows: usageCount,
       sandboxes,
+      subscriptions: deletedSubscriptions.length,
     },
   }
 }
@@ -178,14 +209,24 @@ export type UserExport = {
     }[]
   }[]
   memory: { bot: string; path: string; content: string; updatedAt: string }[]
+  // The Pro subscription as the app knows it. Razorpay holds the payments
+  // and invoices; no card or UPI details exist here to export.
+  subscription: {
+    plan: "free" | "pro"
+    status: string
+    razorpaySubscriptionId: string
+    currentPeriodEnd: string | null
+    cancelled: boolean
+  } | null
 }
 
 // The user's own chats, with every message, plus their bots and memory notes,
 // as plain JSON they can keep.
 export async function exportUserData(userId: string): Promise<UserExport> {
-  const [botRows, chatRows] = await Promise.all([
+  const [botRows, chatRows, subscription] = await Promise.all([
     db.select().from(bots).where(eq(bots.userId, userId)).orderBy(asc(bots.createdAt)),
     db.select().from(chats).where(eq(chats.userId, userId)).orderBy(asc(chats.createdAt)),
+    getSubscription(userId),
   ])
 
   const chatIds = chatRows.map((chat) => chat.id)
@@ -252,5 +293,14 @@ export async function exportUserData(userId: string): Promise<UserExport> {
       content: file.content,
       updatedAt: file.updatedAt.toISOString(),
     })),
+    subscription: subscription
+      ? {
+          plan: planFor(subscription),
+          status: subscription.status,
+          razorpaySubscriptionId: subscription.razorpaySubscriptionId,
+          currentPeriodEnd: subscription.currentPeriodEnd?.toISOString() ?? null,
+          cancelled: subscription.cancelAtPeriodEnd,
+        }
+      : null,
   }
 }

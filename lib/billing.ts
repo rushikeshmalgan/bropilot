@@ -41,24 +41,39 @@ export function planFor(
   }
   const time = now.getTime()
   const end = subscription.currentPeriodEnd?.getTime()
+  // When the grace after a failed renewal runs out, if one failed.
+  const failed = subscription.paymentFailedAt?.getTime()
+  const graceEnd = failed === undefined ? undefined : failed + GRACE_MS
+  const before = (limit: number | undefined) =>
+    limit !== undefined && time < limit ? "pro" : "free"
 
   switch (subscription.status) {
     case "active":
+      // Cancelled by the person: Pro to the end of the period paid for, and
+      // not a moment more.
+      if (subscription.cancelAtPeriodEnd) {
+        return before(end)
+      }
       // Paid up to `end`. The next payment's webhook moves `end` forward; if
       // it never arrives, Pro stops GRACE after the end instead of lasting
       // forever. An active subscription with no known period isn't Pro: it
       // can't be told how long it was paid for.
-      return end !== undefined && time < end + GRACE_MS ? "pro" : "free"
+      return before(end === undefined ? undefined : end + GRACE_MS)
     case "pending":
-    case "halted": {
+    case "halted":
       // A renewal failed. Razorpay keeps retrying (pending) and then gives up
       // (halted); either way Pro lasts GRACE from the first failure.
-      const failed = subscription.paymentFailedAt?.getTime()
-      return failed !== undefined && time < failed + GRACE_MS ? "pro" : "free"
-    }
+      return before(graceEnd)
+    case "cancelled":
+    case "completed":
+    case "paused":
+      // No longer paying (cancelled here, at Razorpay or from the person's
+      // UPI app; every cycle charged; or paused). What was paid for is kept
+      // until `end`. If a renewal was already failing, `end` is the unpaid
+      // cycle's (Razorpay moves it when it bills), so only the grace is left.
+      return before(graceEnd === undefined ? end : Math.min(end ?? graceEnd, graceEnd))
     default:
       // created and authenticated: nothing paid yet. expired: never paid.
-      // cancelled, completed and paused: no longer paying.
       return "free"
   }
 }

@@ -5,14 +5,22 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 
 import { POST as postCheckout } from "@/app/api/billing/checkout/route"
 import { POST as postConfirm } from "@/app/api/billing/confirm/route"
-import { getPlan, overridePlanResolver } from "@/lib/billing"
+import { cancelMySubscription } from "@/lib/actions"
+import { getPlan, overridePlanResolver, planFor } from "@/lib/billing"
 import { db } from "@/lib/db"
 import { subscriptions } from "@/lib/db/schema"
 import { overrideProviders, resetProviderOverrides } from "@/lib/providers"
 import { getSubscription, startCheckout } from "@/lib/subscriptions"
+import { activeBotIds } from "@/lib/usage"
 
 import { fakePayments } from "./fakes/fake-payments"
-import { cleanupUser, setSubscription, testUserId, TEST_PLAN_ID } from "./helpers/db"
+import {
+  cleanupUser,
+  createTestBot,
+  setSubscription,
+  testUserId,
+  TEST_PLAN_ID,
+} from "./helpers/db"
 import { signInAs, signOut } from "./helpers/session"
 
 const DAY = 24 * 60 * 60 * 1000
@@ -271,5 +279,151 @@ describe("buying Pro", () => {
       expect(attempt.status).toBe(404)
       expect(await getPlan(payer)).toBe("free")
     })
+  })
+})
+
+describe("cancelling Pro", () => {
+  const users: string[] = []
+  const newUser = () => {
+    const id = testUserId()
+    users.push(id)
+    return id
+  }
+  let razorpay: ReturnType<typeof fakePayments>
+
+  beforeEach(() => {
+    overridePlanResolver(null)
+    razorpay = fakePayments()
+    overrideProviders({ payments: razorpay.gateway })
+  })
+
+  afterEach(() => {
+    resetProviderOverrides()
+    signOut()
+    vi.restoreAllMocks()
+  })
+
+  afterAll(async () => {
+    await Promise.all(users.map(cleanupUser))
+  })
+
+  // A person paying for Pro, paid up for `days` more days.
+  const payingUser = async (days = 10) => {
+    const user = newUser()
+    const periodEnd = new Date(Date.now() + days * DAY)
+    const row = await setSubscription(user, { status: "active", currentPeriodEnd: periodEnd })
+    razorpay.adopt(row.razorpaySubscriptionId, user, "active")
+    return { user, periodEnd, id: row.razorpaySubscriptionId }
+  }
+
+  it("keeps what was paid for after a cancel, and no more", () => {
+    const NOW = new Date("2026-11-26T12:00:00Z")
+    const days = (n: number) => new Date(NOW.getTime() + n * DAY)
+    const state = (values: Partial<Parameters<typeof planFor>[0] & object>) => ({
+      status: "cancelled" as const,
+      currentPeriodEnd: days(10),
+      cancelAtPeriodEnd: true,
+      paymentFailedAt: null,
+      ...values,
+    })
+
+    // Cancelled, finished or paused: Pro until the paid period ends.
+    for (const status of ["cancelled", "completed", "paused"] as const) {
+      expect(planFor(state({ status }), NOW), status).toBe("pro")
+      expect(planFor(state({ status, currentPeriodEnd: days(-0.01) }), NOW), status).toBe("free")
+      expect(planFor(state({ status, currentPeriodEnd: null }), NOW), status).toBe("free")
+    }
+    // Cancelled while still active at Razorpay: no slack past the end.
+    expect(planFor(state({ status: "active", currentPeriodEnd: days(-1) }), NOW)).toBe("free")
+    // Cancelled while a renewal was failing: the period end is the unpaid
+    // cycle's, so only the grace days from the failure are left.
+    expect(planFor(state({ currentPeriodEnd: days(29), paymentFailedAt: days(-1) }), NOW)).toBe("pro")
+    expect(planFor(state({ currentPeriodEnd: days(29), paymentFailedAt: days(-4) }), NOW)).toBe("free")
+  })
+
+  it("cancels at Razorpay at once, and keeps Pro until the paid period ends", async () => {
+    const { user, periodEnd, id } = await payingUser()
+    signInAs(user)
+
+    expect(await cancelMySubscription()).toEqual({ ok: true, endsAt: periodEnd.toISOString() })
+    // Nothing more can be charged...
+    expect(razorpay.subscriptions.get(id)?.status).toBe("cancelled")
+    expect(await getSubscription(user)).toMatchObject({ status: "cancelled", cancelAtPeriodEnd: true })
+    // ...and the month already paid for is kept.
+    expect(await getPlan(user)).toBe("pro")
+
+    // Cancelling again is fine, and doesn't bother Razorpay.
+    expect(await cancelMySubscription()).toEqual({ ok: true, endsAt: periodEnd.toISOString() })
+    expect(razorpay.calls.filter((call) => call.method === "cancelSubscription")).toHaveLength(1)
+
+    // A new subscription can't start while the paid period lasts.
+    const again = await startCheckout(user)
+    expect(again).toMatchObject({ ok: false, status: 409, code: "already_pro" })
+    expect(again.ok ? "" : again.error).toContain("runs until")
+  })
+
+  it("drops to Free when the paid period or the grace days are over, and extra bots become read-only", async () => {
+    const { user } = await payingUser()
+    for (let i = 0; i < 5; i++) {
+      await createTestBot(user, { name: `Bot ${i}` })
+    }
+    expect(await activeBotIds(user, await getPlan(user))).toHaveLength(5)
+
+    // The paid period of a cancelled subscription is over.
+    await db
+      .update(subscriptions)
+      .set({ status: "cancelled", cancelAtPeriodEnd: true, currentPeriodEnd: new Date(Date.now() - DAY) })
+      .where(eq(subscriptions.userId, user))
+    expect(await getPlan(user)).toBe("free")
+    // The Free plan's three stay usable; the other two are kept, read-only.
+    expect(await activeBotIds(user, await getPlan(user))).toHaveLength(3)
+
+    // Same after a renewal failed four days ago.
+    await db
+      .update(subscriptions)
+      .set({ status: "halted", cancelAtPeriodEnd: false, paymentFailedAt: new Date(Date.now() - 4 * DAY) })
+      .where(eq(subscriptions.userId, user))
+    expect(await getPlan(user)).toBe("free")
+    expect(await activeBotIds(user, await getPlan(user))).toHaveLength(3)
+  })
+
+  it("can only ever cancel the signed-in person's own subscription", async () => {
+    // It takes no arguments: there is no way to name someone else's.
+    expect(cancelMySubscription.length).toBe(0)
+    const me = await payingUser()
+    const other = await payingUser()
+
+    expect(await cancelMySubscription()).toEqual({ error: "You need to be signed in." })
+    signInAs(me.user)
+    expect(await cancelMySubscription()).toMatchObject({ ok: true })
+
+    expect(razorpay.subscriptions.get(other.id)?.status).toBe("active")
+    expect((await getSubscription(other.user))?.status).toBe("active")
+    expect(await getPlan(other.user)).toBe("pro")
+  })
+
+  it("says so when there is nothing to cancel, or Razorpay can't be reached", async () => {
+    signInAs(newUser())
+    expect(await cancelMySubscription()).toEqual({
+      error: "You don't have a subscription to cancel.",
+    })
+
+    const { user } = await payingUser()
+    signInAs(user)
+    razorpay.state.unreachable = true
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    expect(await cancelMySubscription()).toEqual({
+      error: expect.stringContaining("nothing was cancelled"),
+    })
+    expect(await getSubscription(user)).toMatchObject({ status: "active", cancelAtPeriodEnd: false })
+  })
+
+  it("accepts a subscription already cancelled from the UPI app, before its webhook arrives", async () => {
+    const { user, id } = await payingUser()
+    razorpay.setStatus(id, "cancelled")
+    signInAs(user)
+
+    expect(await cancelMySubscription()).toMatchObject({ ok: true })
+    expect(await getSubscription(user)).toMatchObject({ status: "cancelled", cancelAtPeriodEnd: true })
   })
 })

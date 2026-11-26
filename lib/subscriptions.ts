@@ -207,6 +207,65 @@ export async function startCheckout(userId: string): Promise<CheckoutResult> {
   }
 }
 
+export type CancelResult =
+  | { ok: true; endsAt: Date | null }
+  | { ok: false; error: string; code: string }
+
+// Cancels the person's subscription at Razorpay straight away, so nothing more
+// is ever charged, and keeps Pro until the end of the period already paid for
+// (planFor). `endsAt` is when Pro stops, or null if it already has.
+//
+// Razorpay can also cancel at the end of the cycle, but then a renewal could
+// still be charged if anything went wrong in between; cancelling now and
+// keeping the paid period here gives the person the same thing without that
+// risk.
+export async function cancelSubscriptionFor(userId: string): Promise<CancelResult> {
+  const row = await getSubscription(userId)
+  if (!row) {
+    return { ok: false, code: "no_subscription", error: "You don't have a subscription to cancel." }
+  }
+  const finish = async (): Promise<CancelResult> => {
+    await db
+      .update(subscriptions)
+      .set({ cancelAtPeriodEnd: true, updatedAt: new Date() })
+      .where(eq(subscriptions.razorpaySubscriptionId, row.razorpaySubscriptionId))
+    const after = await getSubscription(userId)
+    return { ok: true, endsAt: after && planFor(after) === "pro" ? after.currentPeriodEnd : null }
+  }
+  if (isFinished(row)) {
+    // Already over: nothing to stop. Saying so again is not an error.
+    return finish()
+  }
+
+  const gateway = getPaymentGateway()
+  if (!gateway) {
+    return NOT_SET_UP as CancelResult
+  }
+  try {
+    await applySubscription(await gateway.cancelSubscription(row.razorpaySubscriptionId))
+    return finish()
+  } catch (error) {
+    // Razorpay refuses to cancel what is already cancelled (the person may
+    // have done it from their UPI app, and the webhook is late). Ask it.
+    try {
+      if (isFinished(await refresh(gateway, row))) {
+        return finish()
+      }
+    } catch {
+      // Razorpay can't be reached at all; reported below.
+    }
+    console.error(
+      "Couldn't cancel a subscription:",
+      error instanceof Error ? error.message : "unknown error"
+    )
+    return {
+      ok: false,
+      code: "payments_unavailable",
+      error: "Couldn't reach the payment service, so nothing was cancelled. Try again in a minute.",
+    }
+  }
+}
+
 export type ConfirmResult =
   | { ok: true; plan: PlanId }
   | { ok: false; status: number; error: string; code: string }

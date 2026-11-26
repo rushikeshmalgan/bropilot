@@ -1,7 +1,7 @@
 // A person's own account: export everything, or delete everything. Only ever
 // their own data, and only while signed in.
 import { eq, inArray, sql } from "drizzle-orm"
-import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { GET as exportRoute } from "@/app/api/account/export/route"
 import { deleteMyAccount } from "@/lib/actions"
@@ -16,12 +16,14 @@ import { monthKey } from "@/lib/plans"
 import { overrideProviders, resetProviderOverrides } from "@/lib/providers"
 import { checkLimit } from "@/lib/rate-limit"
 import { getOrCreateSandbox } from "@/lib/sandbox"
+import { getSubscription } from "@/lib/subscriptions"
 import { getUsage } from "@/lib/usage"
 
 import { fakeModel } from "./fakes/fake-model"
+import { fakePayments } from "./fakes/fake-payments"
 import { fakeRunQueue } from "./fakes/fake-run-queue"
 import { fakeSandbox } from "./fakes/fake-sandbox"
-import { cleanupUser, createTestBot, testUserId } from "./helpers/db"
+import { cleanupUser, createTestBot, setSubscription, testUserId } from "./helpers/db"
 import { newChat, send } from "./helpers/runs"
 import { session, signInAs, signOut } from "./helpers/session"
 
@@ -182,8 +184,52 @@ describe("deleting an account", () => {
     const result = await deleteUserData(userId, { provider: fakeSandbox() })
     expect(result).toEqual({
       ok: true,
-      deleted: { bots: 0, chats: 0, messages: 0, runs: 0, memoryFiles: 0, usageRows: 0, sandboxes: 0 },
+      deleted: { bots: 0, chats: 0, messages: 0, runs: 0, memoryFiles: 0, usageRows: 0, sandboxes: 0, subscriptions: 0 },
     })
+  })
+
+  it("cancels a paid subscription at Razorpay first, and deletes nothing if it can't", async () => {
+    const razorpay = fakePayments()
+    overrideProviders({ payments: razorpay.gateway })
+    const userId = testUserId()
+    users.push(userId)
+    const bot = await createTestBot(userId, { name: "Ada" })
+    const row = await setSubscription(userId, { status: "active" })
+    razorpay.adopt(row.razorpaySubscriptionId, userId, "active")
+
+    // Razorpay can't be reached: the subscription would go on charging, so
+    // nothing at all is deleted.
+    razorpay.state.unreachable = true
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {})
+    expect(await deleteUserData(userId, { provider: fakeSandbox() })).toEqual({
+      ok: false,
+      error: expect.stringContaining("subscription couldn't be cancelled, so nothing was deleted"),
+    })
+    expect(await getSubscription(userId)).not.toBeNull()
+    expect((await rowsOf(userId, [bot.id])).bots).toBe(1)
+    logged.mockRestore()
+
+    razorpay.state.unreachable = false
+    expect(await deleteUserData(userId, { provider: fakeSandbox() })).toMatchObject({
+      ok: true,
+      deleted: { bots: 1, subscriptions: 1 },
+    })
+    expect(razorpay.subscriptions.get(row.razorpaySubscriptionId)?.status).toBe("cancelled")
+    expect(await getSubscription(userId)).toBeNull()
+  })
+
+  it("only deletes the row of a subscription that has already ended", async () => {
+    const razorpay = fakePayments()
+    overrideProviders({ payments: razorpay.gateway })
+    const userId = testUserId()
+    users.push(userId)
+    await setSubscription(userId, { status: "cancelled" })
+
+    expect(await deleteUserData(userId, { provider: fakeSandbox() })).toMatchObject({
+      ok: true,
+      deleted: { subscriptions: 1 },
+    })
+    expect(razorpay.calls).toEqual([])
   })
 })
 
@@ -215,6 +261,7 @@ describe("exporting an account", () => {
     expect(data.memory).toEqual([
       expect.objectContaining({ bot: "Ada", path: "index.md", content: `notes about ${me.userId}` }),
     ])
+    expect(data.subscription).toBeNull()
 
     // Nothing of the other user's.
     expect(text).not.toContain(other.userId)
@@ -239,7 +286,22 @@ describe("exporting an account", () => {
     const userId = testUserId()
     users.push(userId)
     const data = (await (await download(userId)).json()) as UserExport
-    expect(data).toMatchObject({ bots: [], chats: [], memory: [] })
+    expect(data).toMatchObject({ bots: [], chats: [], memory: [], subscription: null })
     expect((await getUsage(userId, monthKey())).runs).toBe(0)
+  })
+
+  it("includes the person's subscription, with no payment details because none are kept", async () => {
+    const userId = testUserId()
+    users.push(userId)
+    const periodEnd = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000)
+    const row = await setSubscription(userId, { status: "active", currentPeriodEnd: periodEnd })
+    const data = (await (await download(userId)).json()) as UserExport
+    expect(data.subscription).toEqual({
+      plan: "pro",
+      status: "active",
+      razorpaySubscriptionId: row.razorpaySubscriptionId,
+      currentPeriodEnd: periodEnd.toISOString(),
+      cancelled: false,
+    })
   })
 })

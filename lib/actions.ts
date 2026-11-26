@@ -37,6 +37,7 @@ import { getRunQueue } from "@/lib/providers"
 import { botLimitRefusal, READ_ONLY_BOT_MESSAGE } from "@/lib/plans"
 import { checkLimit } from "@/lib/rate-limit"
 import { resetSandbox as resetBotSandbox } from "@/lib/sandbox"
+import { cancelSubscriptionFor } from "@/lib/subscriptions"
 import { cleanText } from "@/lib/text"
 import { activeBotIds, createBotWithinLimit } from "@/lib/usage"
 
@@ -468,6 +469,29 @@ export async function deleteBot(
 // every chat with its messages and replies, their usage, and then their Clerk
 // sign-in account. `confirmation` must be the word the Account page asks them
 // to type, so a stray call can't delete anything.
+// Cancels the signed-in person's own Pro subscription. It takes nothing from
+// the browser: there is only one subscription it can ever reach. Nothing more
+// is charged; Pro lasts until `endsAt` (an ISO date), or has ended (null).
+export async function cancelMySubscription(): Promise<
+  { ok: true; endsAt: string | null } | { error: string }
+> {
+  const { userId } = await auth()
+  if (!userId) {
+    return { error: "You need to be signed in." }
+  }
+  const slow = tooFast(userId)
+  if (slow) {
+    return slow
+  }
+
+  const result = await cancelSubscriptionFor(userId)
+  if (!result.ok) {
+    return { error: result.error }
+  }
+  revalidatePath("/", "layout")
+  return { ok: true, endsAt: result.endsAt?.toISOString() ?? null }
+}
+
 export async function deleteMyAccount(
   confirmation: string
 ): Promise<{ ok: true } | { error: string }> {

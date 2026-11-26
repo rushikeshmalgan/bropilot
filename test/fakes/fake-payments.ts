@@ -80,6 +80,10 @@ export function fakePayments(options: { planId?: string; unreachable?: boolean }
     async cancelSubscription(id) {
       check("cancelSubscription", id)
       const found = find(id)
+      // Like Razorpay: "Subscription is not cancellable in cancelled status".
+      if (["cancelled", "completed", "expired"].includes(found.status)) {
+        throw new PaymentGatewayError("Razorpay answered 400 (BAD_REQUEST_ERROR)", 400, "BAD_REQUEST_ERROR")
+      }
       found.status = "cancelled"
       return view(found)
     },
