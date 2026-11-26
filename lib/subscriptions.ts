@@ -6,16 +6,17 @@
 // is created for the signed-in person. After that every update finds the row
 // by Razorpay's subscription ID. Nothing a browser sends picks the person or
 // the plan.
-import { and, eq, isNull, lte, or, sql } from "drizzle-orm"
+import { and, eq, isNull, lt, lte, or, sql } from "drizzle-orm"
 
 import { planFor } from "@/lib/billing"
 import { db } from "@/lib/db"
-import { subscriptions, type Subscription } from "@/lib/db/schema"
+import { billingEvents, subscriptions, type Subscription } from "@/lib/db/schema"
 import type { PlanId } from "@/lib/plans"
 import { getPaymentGateway } from "@/lib/providers"
 import {
   cyclesFor,
   FINISHED_STATUSES,
+  readSubscriptionEntity,
   type GatewaySubscription,
   type PaymentGateway,
 } from "@/lib/providers/payments"
@@ -245,4 +246,99 @@ export async function confirmCheckout(
     )
     return UNREACHABLE as ConfirmResult
   }
+}
+
+// The subscription events Razorpay sends that change what the app knows.
+// Each carries the subscription entity, whose status is the truth at the time
+// of the event, so they are all handled the same way. "Payment failed" is
+// subscription.pending (a renewal failed and Razorpay retries) and
+// subscription.halted (it gave up).
+export const SUBSCRIPTION_EVENTS = [
+  "subscription.authenticated",
+  "subscription.activated",
+  "subscription.charged",
+  "subscription.pending",
+  "subscription.halted",
+  "subscription.cancelled",
+  "subscription.completed",
+  "subscription.paused",
+  "subscription.resumed",
+  "subscription.updated",
+] as const
+
+// How long handled event IDs are remembered. Razorpay retries an event for
+// 24 hours, so a week is plenty.
+const EVENT_MEMORY_MS = 7 * 24 * 60 * 60 * 1000
+
+export type WebhookOutcome =
+  // The row was updated.
+  | "applied"
+  // This event ID was handled before.
+  | "duplicate"
+  // A newer event for the subscription was already applied.
+  | "stale"
+  // No row has this subscription ID (made elsewhere, or the person deleted
+  // their account). Nothing is created for it.
+  | "unknown_subscription"
+  // Not an event this app acts on.
+  | "ignored"
+
+// Handles one webhook whose signature has already been checked. Safe to run
+// any number of times for the same event, in any order with other events.
+export async function handleWebhookEvent(
+  eventId: string | null,
+  payload: unknown
+): Promise<WebhookOutcome> {
+  if (eventId) {
+    const [seen] = await db
+      .select({ id: billingEvents.id })
+      .from(billingEvents)
+      .where(eq(billingEvents.id, eventId))
+      .limit(1)
+    if (seen) {
+      return "duplicate"
+    }
+  }
+
+  const event = payload as {
+    event?: unknown
+    created_at?: unknown
+    payload?: { subscription?: { entity?: unknown } }
+  } | null
+  const name = typeof event?.event === "string" ? event.event : ""
+  const subscription = SUBSCRIPTION_EVENTS.includes(name as (typeof SUBSCRIPTION_EVENTS)[number])
+    ? readSubscriptionEntity(event?.payload?.subscription?.entity)
+    : null
+
+  let outcome: WebhookOutcome = "ignored"
+  if (subscription) {
+    const seconds = event?.created_at
+    const eventAt =
+      typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0
+        ? new Date(seconds * 1000)
+        : new Date()
+    if (await applySubscription(subscription, eventAt)) {
+      outcome = "applied"
+    } else {
+      const [known] = await db
+        .select({ userId: subscriptions.userId })
+        .from(subscriptions)
+        .where(eq(subscriptions.razorpaySubscriptionId, subscription.id))
+        .limit(1)
+      outcome = known ? "stale" : "unknown_subscription"
+    }
+  }
+
+  // Remembered only once handled: if anything above failed, Razorpay sends
+  // the event again and it is handled then.
+  if (eventId) {
+    await db
+      .insert(billingEvents)
+      .values({ id: eventId, event: name.slice(0, 100) || "unknown" })
+      .onConflictDoNothing()
+    await db
+      .delete(billingEvents)
+      .where(lt(billingEvents.receivedAt, new Date(Date.now() - EVENT_MEMORY_MS)))
+  }
+  return outcome
 }
