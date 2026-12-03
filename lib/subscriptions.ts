@@ -6,9 +6,9 @@
 // is created for the signed-in person. After that every update finds the row
 // by Razorpay's subscription ID. Nothing a browser sends picks the person or
 // the plan.
-import { and, eq, isNull, lt, lte, or, sql } from "drizzle-orm"
+import { and, eq, isNull, lt, lte, ne, or, sql } from "drizzle-orm"
 
-import { formatDay, planFor } from "@/lib/billing"
+import { formatDay, fromThisKeyMode, planFor } from "@/lib/billing"
 import { db } from "@/lib/db"
 import { billingEvents, subscriptions, type Subscription } from "@/lib/db/schema"
 import type { PlanId } from "@/lib/plans"
@@ -21,13 +21,14 @@ import {
   type PaymentGateway,
 } from "@/lib/providers/payments"
 
+// The person's subscription under the kind of Razorpay key in use, or null.
 export async function getSubscription(userId: string): Promise<Subscription | null> {
   const [row] = await db
     .select()
     .from(subscriptions)
     .where(eq(subscriptions.userId, userId))
     .limit(1)
-  return row ?? null
+  return row && fromThisKeyMode(row) ? row : null
 }
 
 function isFinished(row: Pick<Subscription, "status">) {
@@ -162,6 +163,7 @@ export async function startCheckout(userId: string): Promise<CheckoutResult> {
       razorpayPlanId: gateway.planId,
       razorpayCustomerId: created.customerId,
       status: created.status,
+      testMode: gateway.testMode,
       currentPeriodEnd: created.currentEnd,
       cancelAtPeriodEnd: false,
       paymentFailedAt: null,
@@ -169,8 +171,9 @@ export async function startCheckout(userId: string): Promise<CheckoutResult> {
       createdAt: new Date(),
       updatedAt: new Date(),
     }
-    // Replaces the row only if it is still the one read above. If another
-    // checkout for the same person got there first, this one stands down.
+    // Replaces the row only if it is still the one read above (or, when none
+    // was, a leftover from the other kind of key). If another checkout for the
+    // same person got there first, this one stands down.
     const [saved] = await db
       .insert(subscriptions)
       .values({ userId, ...values })
@@ -179,7 +182,7 @@ export async function startCheckout(userId: string): Promise<CheckoutResult> {
         set: values,
         setWhere: row
           ? eq(subscriptions.razorpaySubscriptionId, row.razorpaySubscriptionId)
-          : sql`false`,
+          : ne(subscriptions.testMode, gateway.testMode),
       })
       .returning({ id: subscriptions.razorpaySubscriptionId })
 

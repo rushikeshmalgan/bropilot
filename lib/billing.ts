@@ -18,6 +18,7 @@ import { eq } from "drizzle-orm"
 import { db } from "@/lib/db"
 import { subscriptions, type Subscription } from "@/lib/db/schema"
 import { RENEWAL_GRACE_DAYS, type PlanId } from "@/lib/plans"
+import { getPaymentGateway } from "@/lib/providers"
 import type { GatewayPlan } from "@/lib/providers/payments"
 
 export { RENEWAL_GRACE_DAYS }
@@ -170,6 +171,15 @@ export function describeSubscription(
   }
 }
 
+// Razorpay keeps test and live apart, and a test purchase costs nothing, so a
+// row made with the other kind of key is as good as no row: after the switch
+// to live keys it gives no plan, and nothing asks live Razorpay about a test
+// subscription. With no keys at all, rows are taken as they are.
+export function fromThisKeyMode(row: Pick<Subscription, "testMode">): boolean {
+  const gateway = getPaymentGateway()
+  return gateway === null || gateway.testMode === row.testMode
+}
+
 export interface PlanResolver {
   getPlan(userId: string): Promise<PlanId>
 }
@@ -183,7 +193,7 @@ export const subscriptionPlanResolver: PlanResolver = {
         .from(subscriptions)
         .where(eq(subscriptions.userId, userId))
         .limit(1)
-      return planFor(row)
+      return planFor(row && fromThisKeyMode(row) ? row : null)
     } catch (error) {
       // The database couldn't be asked: Free, never Pro.
       console.error(

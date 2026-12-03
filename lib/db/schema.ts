@@ -257,6 +257,10 @@ export const subscriptions = pgTable("subscriptions", {
   // plan isn't reused for a new one.
   razorpayPlanId: text("razorpay_plan_id").notNull(),
   status: text("status").$type<SubscriptionStatus>().notNull(),
+  // Made with Razorpay test keys. A row only counts under keys of the same
+  // kind (lib/billing.ts), so a free test purchase is worth nothing once the
+  // live keys are in.
+  testMode: boolean("test_mode").notNull().default(true),
   // The end of the billing cycle paid for.
   currentPeriodEnd: timestamp("current_period_end", { withTimezone: true }),
   // The person cancelled: nothing more is charged, and Pro ends at

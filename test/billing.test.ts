@@ -427,3 +427,42 @@ describe("cancelling Pro", () => {
     expect(await getSubscription(user)).toMatchObject({ status: "cancelled", cancelAtPeriodEnd: true })
   })
 })
+
+describe("switching from test keys to live keys", () => {
+  const user = testUserId()
+
+  afterEach(() => {
+    resetProviderOverrides()
+    signOut()
+  })
+
+  afterAll(async () => {
+    await cleanupUser(user)
+  })
+
+  it("forgets test purchases: no Pro, a fresh checkout, and nothing asked of live Razorpay about them", async () => {
+    overridePlanResolver(null)
+    const row = await setSubscription(user, { status: "active", testMode: true })
+    const test = fakePayments()
+    overrideProviders({ payments: test.gateway })
+    expect(await getPlan(user)).toBe("pro")
+
+    const live = fakePayments()
+    overrideProviders({ payments: { ...live.gateway, testMode: false } })
+    expect(await getPlan(user)).toBe("free")
+    expect(await getSubscription(user)).toBeNull()
+    signInAs(user)
+    expect(await cancelMySubscription()).toEqual({
+      error: "You don't have a subscription to cancel.",
+    })
+    expect(live.calls).toEqual([])
+
+    // Subscribing for real replaces the test row.
+    const started = await startCheckout(user)
+    expect(started.ok).toBe(true)
+    const now = await getSubscription(user)
+    expect(now).toMatchObject({ testMode: false, status: "created" })
+    expect(now?.razorpaySubscriptionId).not.toBe(row.razorpaySubscriptionId)
+    expect(live.calls.map((call) => call.method)).toEqual(["fetchPlan", "createSubscription"])
+  })
+})

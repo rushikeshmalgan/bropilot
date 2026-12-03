@@ -58,6 +58,7 @@ export async function setSubscription(
     razorpaySubscriptionId: testSubscriptionId(),
     razorpayPlanId: TEST_PLAN_ID,
     status: "active" as const,
+    testMode: true,
     currentPeriodEnd: new Date(Date.now() + 20 * 24 * 60 * 60 * 1000),
     cancelAtPeriodEnd: false,
     paymentFailedAt: null,
