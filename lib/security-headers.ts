@@ -74,16 +74,17 @@ const CLERK = {
   images: "https://img.clerk.com",
   telemetry: ["https://clerk-telemetry.com", "https://*.clerk-telemetry.com"],
 }
-// Stripe, which Clerk Billing's checkout uses for the card form.
-const STRIPE = {
-  scripts: ["https://js.stripe.com", "https://*.js.stripe.com"],
-  api: "https://api.stripe.com",
-  // 3-D Secure and other redirect-based payment steps.
-  hooks: "https://hooks.stripe.com",
-  images: "https://*.stripe.com",
+// Razorpay's checkout, which sells the Pro plan: its script, the window it
+// opens in a frame, and what the script asks for from this page. Checked in a
+// browser on 2026-12-03 (docs/csp.md); Razorpay publishes no list.
+const RAZORPAY = {
+  script: "https://checkout.razorpay.com",
+  // The checkout window. What happens inside it is under Razorpay's own
+  // policy, bank and UPI pages included.
+  frames: ["https://api.razorpay.com", "https://checkout.razorpay.com"],
+  api: ["https://api.razorpay.com", "https://lumberjack.razorpay.com"],
+  images: "https://*.razorpay.com",
 }
-// Address autocomplete in checkout (Clerk's and Stripe's own policies list it).
-const GOOGLE_MAPS = "https://maps.googleapis.com"
 const TRIGGER = ["https://api.trigger.dev", "wss://api.trigger.dev"]
 // The bot's screen viewer. Each address is <port>-<token>.daytonaproxy01.eu
 // (checked against the real service on 2026-11-25). A different Daytona region
@@ -114,12 +115,11 @@ export function reportOnlyCsp({
       ...clerk,
       CLERK.protect,
       CLERK.challenge,
-      ...STRIPE.scripts,
-      GOOGLE_MAPS,
+      RAZORPAY.script,
       ...toolbar,
     ],
     "style-src": ["'self'", "'unsafe-inline'"],
-    "img-src": ["'self'", "data:", "blob:", CLERK.images, STRIPE.images],
+    "img-src": ["'self'", "data:", "blob:", CLERK.images, RAZORPAY.images],
     "font-src": ["'self'", "data:"],
     "connect-src": [
       "'self'",
@@ -127,8 +127,7 @@ export function reportOnlyCsp({
       ...CLERK.telemetry,
       CLERK.protectAnyPort,
       CLERK.images,
-      STRIPE.api,
-      GOOGLE_MAPS,
+      ...RAZORPAY.api,
       // Live updates from Trigger.dev while a reply is written.
       ...TRIGGER,
       ...(sentry ? [`https://${sentry}`] : []),
@@ -138,8 +137,7 @@ export function reportOnlyCsp({
       "'self'",
       CLERK.challenge,
       CLERK.protect,
-      ...STRIPE.scripts,
-      STRIPE.hooks,
+      ...RAZORPAY.frames,
       DAYTONA_VIEWER,
       ...toolbar,
     ],
@@ -162,10 +160,11 @@ export function securityHeaders(options: Options): Header[] {
     { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
     {
       key: "Permissions-Policy",
-      // payment is allowed for Stripe's frames only: Apple Pay and Google Pay
-      // in Clerk Billing's checkout use the browser's payment API from inside
-      // them. payment=() (nobody) would quietly turn those buttons off.
-      value: `camera=(), microphone=(), geolocation=(), payment=(self "${STRIPE.scripts[0]}"), usb=(), interest-cohort=()`,
+      // payment is allowed for this app and Razorpay's checkout only: pay
+      // buttons in the checkout window (a wallet, for example) use the
+      // browser's payment API from inside it. payment=() (nobody) would
+      // quietly turn them off.
+      value: `camera=(), microphone=(), geolocation=(), payment=(self ${RAZORPAY.frames.map((host) => `"${host}"`).join(" ")}), usb=(), interest-cohort=()`,
     },
     { key: "Content-Security-Policy", value: ENFORCED_CSP },
     {

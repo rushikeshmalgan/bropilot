@@ -1,5 +1,5 @@
 // The Content-Security-Policy, checked host by host against what each service
-// documents it needs (docs/csp.md). The full policy is report-only until it is
+// documents it needs, or loads in a real browser (docs/csp.md). The full policy is report-only until it is
 // checked in a signed-in browser; the enforced one must never block anything
 // the app loads.
 import { describe, expect, it } from "vitest"
@@ -30,8 +30,8 @@ const production = parse(
   reportOnlyCsp({ production: true, clerkHost: CLERK_HOST, sentryDsn: SENTRY_DSN })
 )
 
-// What each service needs, by directive. Taken from Clerk's, Stripe's and
-// Trigger.dev's own requirements (docs/csp.md).
+// What each service needs, by directive: from Clerk's and Trigger.dev's own
+// requirements, and for Razorpay from what a browser loaded (docs/csp.md).
 const NEEDED: Record<string, Record<string, string[]>> = {
   Clerk: {
     "script-src": [`https://${CLERK_HOST}`, "https://*.protect.clerk.com", "https://challenges.cloudflare.com"],
@@ -46,11 +46,11 @@ const NEEDED: Record<string, Record<string, string[]>> = {
     "style-src": ["'unsafe-inline'"],
     "worker-src": ["'self'", "blob:"],
   },
-  "Stripe checkout": {
-    "script-src": ["https://js.stripe.com", "https://*.js.stripe.com"],
-    "frame-src": ["https://js.stripe.com", "https://*.js.stripe.com", "https://hooks.stripe.com"],
-    "connect-src": ["https://api.stripe.com"],
-    "img-src": ["https://*.stripe.com"],
+  "Razorpay checkout": {
+    "script-src": ["https://checkout.razorpay.com"],
+    "frame-src": ["https://api.razorpay.com", "https://checkout.razorpay.com"],
+    "connect-src": ["https://api.razorpay.com", "https://lumberjack.razorpay.com"],
+    "img-src": ["https://*.razorpay.com"],
   },
   "Sentry (with a DSN)": {
     "connect-src": ["https://o123.ingest.us.sentry.io"],
@@ -107,11 +107,18 @@ describe("the full policy (report-only)", () => {
   })
 })
 
+describe("with Clerk Billing and Stripe gone", () => {
+  it("allows nothing for them any more", () => {
+    const everything = JSON.stringify(securityHeaders({ production: true, clerkHost: CLERK_HOST }))
+    expect(everything).not.toMatch(/stripe|maps\.googleapis/i)
+  })
+})
+
 describe("what is enforced today", () => {
   const headers = securityHeaders({ production: true, clerkHost: CLERK_HOST, sentryDsn: SENTRY_DSN })
   const header = (name: string) => headers.find((h) => h.key === name)?.value ?? ""
 
-  it("is a policy that can't block Clerk, Stripe, Sentry, analytics or the viewer", () => {
+  it("is a policy that can't block Clerk, Razorpay, Sentry, analytics or the viewer", () => {
     const enforced = parse(header("Content-Security-Policy"))
     expect(header("Content-Security-Policy")).toBe(ENFORCED_CSP)
     // Only these three: none of them governs what the app itself loads.
@@ -122,9 +129,9 @@ describe("what is enforced today", () => {
     expect(header("Content-Security-Policy-Report-Only")).toContain("default-src 'self'")
   })
 
-  it("lets Stripe's frames use the payment API, and nothing else", () => {
+  it("lets Razorpay's checkout use the payment API, and nothing else", () => {
     const policy = header("Permissions-Policy")
-    expect(policy).toContain('payment=(self "https://js.stripe.com")')
+    expect(policy).toContain('payment=(self "https://api.razorpay.com" "https://checkout.razorpay.com")')
     expect(policy).toContain("camera=()")
     expect(policy).toContain("microphone=()")
     expect(policy).toContain("geolocation=()")

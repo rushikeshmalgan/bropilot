@@ -40,9 +40,12 @@ const SECRET_PATTERNS: RegExp[] = [
   /\bAIza[0-9A-Za-z_-]{20,}/g,
   // Trigger.dev keys and tokens (tr_dev_..., tr_prod_..., tr_pat_...).
   /\btr_[a-z]{2,8}_[A-Za-z0-9_-]{8,}/g,
-  // Clerk and Stripe style keys (sk_test_..., pk_live_..., whsec_...).
+  // Clerk keys (sk_test_..., pk_live_...) and whsec_ webhook secrets.
   /\b(?:sk|pk|rk)_(?:test|live)_[A-Za-z0-9]{8,}/g,
   /\bwhsec_[A-Za-z0-9]{8,}/g,
+  // Razorpay key IDs (rzp_test_..., rzp_live_...). Their secrets have no
+  // prefix; the long-token and name=value rules below catch those.
+  /\brzp_(?:test|live)_[A-Za-z0-9]{8,}/g,
   // Sentry auth tokens, Firecrawl keys, Daytona keys, Neon passwords.
   /\bsntrys_[A-Za-z0-9_=-]{16,}/g,
   /\bfc-[A-Za-z0-9]{16,}/g,

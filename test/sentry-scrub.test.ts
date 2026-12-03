@@ -38,6 +38,7 @@ const SECRETS: Record<string, string> = {
   ].join(""),
   "a Firecrawl key": ["fc", "-", "0123456789abcdef0123456789abcdef"].join(""),
   "a Daytona key": ["dtn", "_", "Ab12Cd34Ef56Gh78Ij90"].join(""),
+  "a Razorpay key ID": ["rzp", "_test_", "Ab12Cd34Ef56Gh"].join(""),
   "a Sentry auth token": ["sntrys", "_", "eyJpYXQiOjE2ODAwMDAwMDB9abcdef"].join(""),
   "a GitHub token": ["gh", "p_", "abcdefghijklmnopqrstuvwxyz0123456789"].join(""),
   "an AWS key ID": ["AK", "IA", "IOSFODNN7EXAMPLE"].join(""),
