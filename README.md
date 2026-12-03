@@ -107,7 +107,7 @@ public/           Static assets; public/bots holds the 50 bot face images (SVG)
 src/trigger/      Trigger.dev tasks; execute-run.ts wraps lib/agent/execute-run.ts
 test/             Vitest tests; test/fakes holds in-memory stand-ins (fake model, fake run queue, fake web, fake sandbox with a fake desktop), test/helpers the database and sign-in helpers
 scripts/          Scripts run by hand with `npx tsx`: smoke checks against real services; scripts/env.ts loads .env.local for them
-docs/             Design notes: `docs/computer-use.md` covers the desktop's states, who can see the screen, the threat model, and what is still unproven; `docs/database.md` is how to change the schema in development and production; `docs/launch-checklist.md` lists every environment variable production needs, where each is set, and the go/no-go checks before launch
+docs/             Design notes: `docs/computer-use.md` covers the desktop's states, who can see the screen, the threat model, and what is still unproven; `docs/database.md` is how to change the schema in development and production; `docs/billing-setup.md` is how to set up Razorpay, test it and go live; `docs/launch-checklist.md` lists every environment variable production needs, where each is set, and the go/no-go checks before launch
 proxy.ts          Clerk middleware (Next.js proxy); /api/health and /api/billing/webhook are left out of it
 instrumentation.ts, instrumentation-client.ts, sentry.server.config.ts, sentry.edge.config.ts   Start Sentry (server, browser, edge) when a DSN is set
 neon.ts           Neon configuration (services and branch policy)

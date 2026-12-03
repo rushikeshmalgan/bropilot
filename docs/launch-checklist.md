@@ -61,9 +61,10 @@ does the same for `.env.local`, per place.
 
 - **Clerk:** a production instance, with the app's own domain (Clerk asks for
   DNS records; `vercel.app` addresses can't be used for a production instance).
-  Social sign-in providers need their own production credentials. Billing
-  enabled with a plan whose slug is `pro` (see `docs/billing-setup.md`, written with the billing
-  work).
+  Social sign-in providers need their own production credentials. Clerk
+  Billing isn't used.
+- **Razorpay:** keys, a monthly plan in INR, the webhook, and website and KYC
+  details; every step is in `docs/billing-setup.md`.
 - **Trigger.dev:** the organization must allow deployments (it currently
   answers "Deployments are not available for this organization"), then
   `npx trigger.dev@latest deploy` for the current commit.
@@ -83,8 +84,8 @@ Every line must be **go** before launch. The way to check is next to each.
 | 3 | Replies run in production | Trigger.dev shows a production deployment of the current commit; send a message on the live site | A reply arrives without anything running on a laptop |
 | 4 | Production keys | Vercel variables | `TRIGGER_SECRET_KEY` is `tr_prod_...`; Clerk keys are `pk_live_`/`sk_live_` |
 | 5 | Clerk production | Sign up and sign in on the live domain | No "development keys" warning in the browser console |
-| 6 | Payments (test mode) | `docs/billing-setup.md`: buy Pro with a Stripe test card | Pro tools appear; downgrade makes extra bots read-only |
-| 7 | Payments (live mode) | Only after 6; switch Stripe to live | One real purchase and refund done by you |
+| 6 | Payments (test mode) | `docs/billing-setup.md`, Part 1: buy, renew, fail and cancel in Razorpay test mode | Every row of its check table passes |
+| 7 | Payments (live mode) | Only after 6; `docs/billing-setup.md`, Parts 2 and 3 | One real purchase and refund done by you |
 | 8 | Legal pages | `/terms`, `/privacy`, `/refunds` | Reviewed by a lawyer; the "DRAFT" banners removed |
 | 9 | Account deletion and export | On a test account: export, then delete | The export has the chats; after deleting, the account and its data are gone |
 | 10 | Schema | `npm run db:verify`, then `docs/database.md` steps on production | Push showed no drop or truncate statements |
