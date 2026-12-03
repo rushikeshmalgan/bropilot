@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import Link from "next/link"
 import {
   MonitorIcon,
   PlayIcon,
@@ -9,8 +10,9 @@ import {
   TriangleAlertIcon,
 } from "lucide-react"
 
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
+import { PRICING_PATH } from "@/lib/plans"
 import { cn } from "@/lib/utils"
 
 type ScreenState = "stopped" | "starting" | "live" | "error" | "deleting"
@@ -283,6 +285,11 @@ export function ScreenViewer({
             icon={<MonitorIcon className="text-muted-foreground" />}
             title="Screens are part of the Pro plan"
             text={`Upgrade to Pro to let ${botName} use a screen and a computer of its own.`}
+            action={
+              <Link href={PRICING_PATH} className={buttonVariants({ size: "sm" })}>
+                See plans
+              </Link>
+            }
           />
         ) : reply && reply.configured && reply.reason === "no_sandbox" ? (
           <Message

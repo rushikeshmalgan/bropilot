@@ -5,13 +5,20 @@ import { Suspense } from "react"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import { Show, UserButton } from "@clerk/nextjs"
-import { DownloadIcon, PlusIcon, SearchIcon, UsersIcon } from "lucide-react"
+import {
+  CreditCardIcon,
+  DownloadIcon,
+  PlusIcon,
+  SearchIcon,
+  UsersIcon,
+} from "lucide-react"
 
 import { BotAvatar } from "@/components/bot-avatar"
 import { useBotDialogs } from "@/components/bot-dialogs"
 import { UsageMeter } from "@/components/usage-meter"
 import { toast } from "@/components/ui/toast"
 import { createChat } from "@/lib/actions"
+import { PLANS, PRICING_PATH } from "@/lib/plans"
 import { Button } from "@/components/ui/button"
 import {
   CommandDialog,
@@ -79,7 +86,13 @@ export function AppSidebar() {
       const result = await createChat(botId)
 
       if ("error" in result) {
-        toast.add({ title: "Couldn't start a chat", description: result.error })
+        toast.add({
+          title: "Couldn't start a chat",
+          description: result.error,
+          actionProps: result.upgrade
+            ? { children: "See plans", onClick: () => router.push(PRICING_PATH) }
+            : undefined,
+        })
         return
       }
 
@@ -266,6 +279,16 @@ export function AppSidebar() {
               }}
             >
               <UserButton.MenuItems>
+                {/* Pro subscribers manage (and cancel) on the pricing page. */}
+                <UserButton.Link
+                  label={
+                    usage?.plan === PLANS.pro.name
+                      ? "Manage subscription"
+                      : "Plans and pricing"
+                  }
+                  labelIcon={<CreditCardIcon className="size-4" />}
+                  href={PRICING_PATH}
+                />
                 {/* Download or delete everything the app holds for them. */}
                 <UserButton.Link
                   label="Your data"

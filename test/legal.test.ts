@@ -48,7 +48,7 @@ describe("the legal pages", () => {
 
   it("names every outside service that handles people's data", () => {
     const html = renderToStaticMarkup(PrivacyPage())
-    for (const service of ["Clerk", "Stripe", "Neon", "Vercel", "Trigger.dev", "Google", "Firecrawl", "Daytona", "Sentry"]) {
+    for (const service of ["Clerk", "Razorpay", "Neon", "Vercel", "Trigger.dev", "Google", "Firecrawl", "Daytona", "Sentry"]) {
       expect(html, service).toContain(service)
     }
   })

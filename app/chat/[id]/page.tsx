@@ -28,7 +28,8 @@ export default async function ChatPage({
 
   // The plan covers a number of bots; the rest can be read but not used. A
   // group chat is read-only only if none of its bots can be used.
-  const active = await activeBotIds(userId, await getPlan(userId))
+  const plan = await getPlan(userId)
+  const active = await activeBotIds(userId, plan)
   const readOnly =
     chat.bots.length > 0 && chat.bots.every((bot) => !active.includes(bot.id))
 
@@ -51,6 +52,7 @@ export default async function ChatPage({
         // The screen reattaches to a reply that is still being written.
         activeRunId={activeRun?.id ?? null}
         readOnly={readOnly}
+        canUpgrade={plan !== "pro"}
       />
     </AppShell>
   )

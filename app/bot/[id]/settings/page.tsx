@@ -3,6 +3,7 @@ import { notFound } from "next/navigation"
 
 import { AppShell } from "@/components/app-shell"
 import { BotSettings } from "@/components/bot-settings"
+import { getPlan } from "@/lib/billing"
 import { getBot } from "@/lib/bots"
 import { MEMORY_LIMITS, listMemory } from "@/lib/memory"
 import { getSandboxStatus } from "@/lib/sandbox"
@@ -17,10 +18,11 @@ export default async function BotSettingsPage({
   const { userId } = await auth.protect()
 
   const { id } = await params
-  const [bot, files, sandbox] = await Promise.all([
+  const [bot, files, sandbox, plan] = await Promise.all([
     getBot(id),
     listMemory(userId, id),
     getSandboxStatus(userId, id),
+    getPlan(userId),
   ])
   if (!bot || !files || !sandbox) {
     notFound()
@@ -40,6 +42,7 @@ export default async function BotSettingsPage({
           maxFileChars: MEMORY_LIMITS.maxFileChars,
         }}
         sandbox={sandbox}
+        plan={plan}
       />
     </AppShell>
   )

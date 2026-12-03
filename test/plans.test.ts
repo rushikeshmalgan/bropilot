@@ -494,6 +494,7 @@ describe("plans and usage", () => {
       expect(await readOnly.json()).toEqual({
         code: "bot_read_only",
         error: READ_ONLY_BOT_MESSAGE,
+        upgrade: true,
       })
 
       await setUsage(user, THIS_MONTH, { runs: PLANS.free.runsPerMonth })
@@ -796,11 +797,13 @@ describe("plans and usage", () => {
       expect((await readMemory(user, fourth.id, "keep.md"))?.content).toBe("mine")
 
       // Not usable: no new chat, no memory changes.
-      expect(await createChat(fourth.id)).toEqual({ error: READ_ONLY_BOT_MESSAGE })
+      // Each refusal says an upgrade would lift it, so the screen links to /pricing.
+      const refused = { error: READ_ONLY_BOT_MESSAGE, upgrade: true }
+      expect(await createChat(fourth.id)).toEqual(refused)
       expect(
         await saveMemoryFile(fourth.id, { path: "keep.md", content: "changed", expectedVersion: 1 })
-      ).toEqual({ error: READ_ONLY_BOT_MESSAGE })
-      expect(await deleteMemoryFile(fourth.id, "keep.md")).toEqual({ error: READ_ONLY_BOT_MESSAGE })
+      ).toEqual(refused)
+      expect(await deleteMemoryFile(fourth.id, "keep.md")).toEqual(refused)
       expect((await readMemory(user, fourth.id, "keep.md"))?.content).toBe("mine")
 
       // The bots the plan covers are untouched by any of this.

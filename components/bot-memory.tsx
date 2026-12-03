@@ -30,6 +30,7 @@ import {
   readMemoryFile,
   saveMemoryFile,
 } from "@/lib/actions"
+import { UpgradeLink } from "@/components/upgrade-link"
 import { cn } from "@/lib/utils"
 
 export type MemoryListItem = {
@@ -73,6 +74,8 @@ export function BotMemory({
   const [problem, setProblem] = React.useState<{
     text: string
     conflict: boolean
+    // The plan is why: offer the pricing page.
+    upgrade?: boolean
   } | null>(null)
 
   // A fresh list from the server replaces ours (for example after the bot
@@ -138,7 +141,11 @@ export function BotMemory({
     setSaving(false)
 
     if ("error" in result) {
-      setProblem({ text: result.error, conflict: result.conflict === true })
+      setProblem({
+        text: result.error,
+        conflict: result.conflict === true,
+        upgrade: result.upgrade,
+      })
       return
     }
 
@@ -165,7 +172,7 @@ export function BotMemory({
     setConfirmDelete(false)
 
     if ("error" in result) {
-      setProblem({ text: result.error, conflict: false })
+      setProblem({ text: result.error, conflict: false, upgrade: result.upgrade })
       return
     }
 
@@ -313,7 +320,9 @@ export function BotMemory({
                 role="alert"
                 className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive"
               >
-                <span>{problem.text}</span>
+                <span>
+                  {problem.text} {problem.upgrade && <UpgradeLink />}
+                </span>
                 {problem.conflict && !isNew && (
                   <Button
                     variant="outline"
@@ -333,7 +342,7 @@ export function BotMemory({
             </p>
             {problem && (
               <p role="alert" className="text-sm text-destructive">
-                {problem.text}
+                {problem.text} {problem.upgrade && <UpgradeLink />}
               </p>
             )}
           </>

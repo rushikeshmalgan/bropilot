@@ -1,6 +1,7 @@
 import type { Metadata } from "next"
 
 import { LegalPage } from "@/components/legal-page"
+import { RENEWAL_GRACE_DAYS } from "@/lib/plans"
 
 // Not in effect until reviewed, so search engines are asked not to index it.
 export const metadata: Metadata = {
@@ -17,14 +18,15 @@ export default function RefundsPage() {
         {
           heading: "How paid plans are billed",
           paragraphs: [
-            "The Pro plan is a subscription billed through Clerk, with card payments processed by Stripe. Bro Pilot never sees or stores card numbers.",
+            "The Pro plan is a subscription charged in Indian rupees by Razorpay, paid with UPI Autopay, a card or a bank e-mandate. The details are entered in Razorpay's own checkout window: Bro Pilot never sees or stores card or UPI details.",
+            `If a renewal payment fails, Pro stays on for ${RENEWAL_GRACE_DAYS} days while it is retried.`,
             "[Billing period, currency, taxes and renewal: to be written by counsel.]",
           ],
         },
         {
           heading: "Cancelling",
           paragraphs: [
-            "You can manage or cancel your subscription from the billing settings in your account menu. When a subscription ends, your account moves to the Free plan: bots beyond the Free plan's limit are kept but become read-only, and nothing is deleted.",
+            "You can cancel at any time: open Manage subscription in your account menu and choose Cancel. Nothing more is charged, and Pro stays on until the end of the period already paid for. Then your account moves to the Free plan: bots beyond the Free plan's limit are kept but become read-only, and nothing is deleted.",
             "[When a cancellation takes effect: to be written by counsel.]",
           ],
         },

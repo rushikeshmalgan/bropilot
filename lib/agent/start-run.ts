@@ -29,7 +29,7 @@ import { db } from "@/lib/db"
 import { chats, messages, runs, type Run } from "@/lib/db/schema"
 import { captureError } from "@/lib/observability"
 import {
-  READ_ONLY_BOT_MESSAGE,
+  readOnlyRefusal,
   runLimitRefusal,
   tokenLimitRefusal,
   type PlanId,
@@ -216,7 +216,8 @@ export async function startRun({
 
   // A plan covers a number of bots. The rest are kept but can't be used.
   if (!(await activeBotIds(userId, plan)).includes(bot.id)) {
-    return refuse(403, "bot_read_only", READ_ONLY_BOT_MESSAGE)
+    const refusal = readOnlyRefusal(plan)
+    return refuse(403, "bot_read_only", refusal.error, undefined, refusal.upgrade)
   }
 
   // Replies being written for this user right now, in every chat. A run that

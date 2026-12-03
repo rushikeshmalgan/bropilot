@@ -53,7 +53,7 @@ export default function TermsPage() {
           paragraphs: [
             describePlan("free"),
             describePlan("pro"),
-            "Limits reset at the start of each calendar month (UTC). Paid plans are billed through Clerk, with payments processed by Stripe.",
+            "Limits reset at the start of each calendar month (UTC). The Pro plan is a subscription charged in Indian rupees by Razorpay, paid with UPI Autopay, a card or a bank e-mandate.",
             "[Prices, billing periods, taxes, renewals and cancellation: to be written by counsel. See also the refund policy.]",
           ],
         },

@@ -18,13 +18,13 @@ import {
 } from "@/components/ui/dialog"
 import {
   Field,
-  FieldError,
   FieldGroup,
   FieldLabel,
 } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
+import { RefusalNote } from "@/components/upgrade-link"
 import { createBot, createGroupChat } from "@/lib/actions"
 import { randomBotFace } from "@/lib/bot-faces"
 import type { UsageSummary } from "@/lib/usage"
@@ -253,16 +253,7 @@ function NewBotForm({ onDone }: { onDone: () => void }) {
             className="min-h-24"
           />
         </Field>
-        {error && upgrade ? (
-          <p
-            role="alert"
-            className="rounded-md border bg-muted/50 px-3 py-2 text-sm"
-          >
-            {error}
-          </p>
-        ) : (
-          error && <FieldError>{error}</FieldError>
-        )}
+        {error && <RefusalNote message={error} upgrade={upgrade} />}
       </FieldGroup>
 
       <DialogFooter>
@@ -284,6 +275,8 @@ function NewGroupForm({ onDone }: { onDone: () => void }) {
   const [name, setName] = React.useState("")
   const [selected, setSelected] = React.useState<string[]>([])
   const [error, setError] = React.useState<string | null>(null)
+  // The group wasn't made because the plan doesn't cover one of the bots.
+  const [upgrade, setUpgrade] = React.useState(false)
   const [pending, startTransition] = React.useTransition()
 
   function onSubmit(event: React.FormEvent<HTMLFormElement>) {
@@ -292,6 +285,7 @@ function NewGroupForm({ onDone }: { onDone: () => void }) {
 
     if (selected.length === 0) {
       setError("Pick at least one bot.")
+      setUpgrade(false)
       return
     }
 
@@ -300,6 +294,7 @@ function NewGroupForm({ onDone }: { onDone: () => void }) {
 
       if ("error" in result) {
         setError(result.error)
+        setUpgrade(result.upgrade === true)
         return
       }
 
@@ -360,7 +355,7 @@ function NewGroupForm({ onDone }: { onDone: () => void }) {
             ))}
           </div>
         </Field>
-        {error && <FieldError>{error}</FieldError>}
+        {error && <RefusalNote message={error} upgrade={upgrade} />}
       </FieldGroup>
 
       <DialogFooter>

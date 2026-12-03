@@ -8,7 +8,7 @@
 // the plan.
 import { and, eq, isNull, lt, lte, or, sql } from "drizzle-orm"
 
-import { planFor } from "@/lib/billing"
+import { formatDay, planFor } from "@/lib/billing"
 import { db } from "@/lib/db"
 import { billingEvents, subscriptions, type Subscription } from "@/lib/db/schema"
 import type { PlanId } from "@/lib/plans"
@@ -102,10 +102,6 @@ const UNREACHABLE: CheckoutResult = {
   status: 502,
   code: "payments_unavailable",
   error: "Couldn't reach the payment service. Try again in a minute.",
-}
-
-function formatDay(date: Date) {
-  return new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeZone: "UTC" }).format(date)
 }
 
 // Gives the signed-in person a Razorpay subscription to pay in the checkout

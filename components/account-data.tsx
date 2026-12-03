@@ -73,10 +73,10 @@ export function AccountData() {
         <section className="flex flex-col gap-2 border-t pt-6">
           <h2 className="text-sm font-medium">Delete your account</h2>
           <p className="text-sm text-muted-foreground">
-            This deletes all of your bots with their memory and sandboxes, every
-            chat and message, your usage history and your sign-in account. It
-            can&apos;t be undone. Download your data first if you want to keep
-            it.
+            This cancels any subscription and deletes all of your bots with
+            their memory and sandboxes, every chat and message, your usage
+            history and your sign-in account. It can&apos;t be undone. Download
+            your data first if you want to keep it.
           </p>
           <div>
             <Button

@@ -39,6 +39,26 @@ export const PLANS: Record<PlanId, PlanLimits> = {
   },
 }
 
+// How long Pro lasts after a renewal fails, while Razorpay retries the charge
+// (UPI and cards: once a day for three days, then the subscription halts).
+export const RENEWAL_GRACE_DAYS = 3
+
+// Where plans are compared and bought. Every plan refusal links here.
+export const PRICING_PATH = "/pricing"
+
+// A plan's limits in words, for the pricing page. Every number comes from
+// PLANS above.
+export function planFeatures(id: PlanId): string[] {
+  const plan = PLANS[id]
+  return [
+    `Up to ${plan.maxBots} bots`,
+    `${plan.runsPerMonth} replies a month`,
+    `${formatTokens(plan.tokensPerMonth)} model tokens a month`,
+    plan.sandboxes ? "A sandbox computer for each bot" : "No sandbox computers",
+    plan.computerUse ? "Bots can use a screen" : "No screen for bots",
+  ]
+}
+
 export function isPlanId(value: unknown): value is PlanId {
   return value === "free" || value === "pro"
 }
@@ -116,6 +136,14 @@ export function computerRefusal(plan: PlanId): PlanRefusal {
 
 export const READ_ONLY_BOT_MESSAGE =
   "This bot is read-only because your plan includes fewer bots than you have. You can still read its chats and memory. Delete another bot or upgrade to use it again."
+
+export function readOnlyRefusal(plan: PlanId): PlanRefusal {
+  return {
+    code: "plan_limit",
+    upgrade: upgradeable(plan),
+    error: READ_ONLY_BOT_MESSAGE,
+  }
+}
 
 export function formatTokens(count: number): string {
   if (count >= 1_000_000) {

@@ -58,6 +58,7 @@ import {
 import { toast } from "@/components/ui/toast"
 import { attachRun, deleteChat, stopRun } from "@/lib/actions"
 import { MAX_MESSAGE_LENGTH } from "@/lib/chat-limits"
+import { UpgradeLink } from "@/components/upgrade-link"
 import { READ_ONLY_BOT_MESSAGE } from "@/lib/plans"
 import {
   applyRunProgress,
@@ -82,6 +83,8 @@ type ChatViewProps = {
   activeRunId?: string | null
   // The user's plan no longer covers this bot: the chat can be read, not added to.
   readOnly?: boolean
+  // An upgrade would make a read-only bot usable again.
+  canUpgrade?: boolean
 }
 
 const SEND_FAILED =
@@ -102,6 +105,7 @@ function ChatViewInner({
   initialMessages = [],
   activeRunId = null,
   readOnly = false,
+  canUpgrade = false,
 }: ChatViewProps) {
   const router = useRouter()
   const { textInput } = usePromptInputController()
@@ -115,8 +119,11 @@ function ChatViewInner({
   // True from pressing Send until the server has accepted the message.
   const [sending, setSending] = React.useState(false)
   const [stopping, setStopping] = React.useState(false)
-  // Why the last message wasn't accepted.
-  const [notice, setNotice] = React.useState<string | null>(null)
+  // Why the last message wasn't accepted; `upgrade` when the plan is why.
+  const [notice, setNotice] = React.useState<{
+    text: string
+    upgrade?: boolean
+  } | null>(null)
 
   // When the server sends a fresh copy of the chat (after router.refresh),
   // show it, so the list matches the database again. A copy that arrives
@@ -204,7 +211,8 @@ function ChatViewInner({
   async function startReply(
     payload: { text: string } | { retryOf: string }
   ): Promise<
-    { run: RunHandle; userMessageId: string } | { error: string }
+    | { run: RunHandle; userMessageId: string }
+    | { error: string; upgrade?: boolean }
   > {
     try {
       const response = await fetch("/api/chat", {
@@ -216,12 +224,16 @@ function ChatViewInner({
         run?: RunHandle
         userMessageId?: string
         error?: string
+        upgrade?: boolean
       } | null
 
       if (response.ok && body?.run && body.userMessageId) {
         return { run: body.run, userMessageId: body.userMessageId }
       }
-      return { error: body?.error ?? "Something went wrong. Try again." }
+      return {
+        error: body?.error ?? "Something went wrong. Try again.",
+        upgrade: body?.upgrade === true,
+      }
     } catch {
       return { error: SEND_FAILED }
     }
@@ -252,7 +264,7 @@ function ChatViewInner({
         current.filter((message) => message.id !== pendingId)
       )
       restoreText.current(text)
-      setNotice(result.error)
+      setNotice({ text: result.error, upgrade: result.upgrade })
     } else {
       const { run: started, userMessageId } = result
       setMessages((current) => [
@@ -277,7 +289,7 @@ function ChatViewInner({
     const result = await startReply({ retryOf: userMessageId })
 
     if ("error" in result) {
-      setNotice(result.error)
+      setNotice({ text: result.error, upgrade: result.upgrade })
     } else {
       setMessages((current) => [
         ...current.filter((message) => message.id !== failedReplyId),
@@ -541,7 +553,9 @@ function ChatViewInner({
                   )
                 })}
 
-                {notice && <ErrorBubble text={notice} />}
+                {notice && (
+                  <ErrorBubble text={notice.text} upgrade={notice.upgrade} />
+                )}
               </ConversationContent>
               <ConversationScrollButton />
             </Conversation>
@@ -553,7 +567,7 @@ function ChatViewInner({
             role="note"
             className="mx-auto w-full max-w-3xl shrink-0 p-4 text-center text-sm text-muted-foreground"
           >
-            {READ_ONLY_BOT_MESSAGE}
+            {READ_ONLY_BOT_MESSAGE} {canUpgrade && <UpgradeLink />}
           </p>
         ) : (
           <PromptInput
@@ -647,9 +661,11 @@ function ChatViewInner({
 // `onRetry` it has one next action: answer the message again.
 function ErrorBubble({
   text,
+  upgrade,
   onRetry,
 }: {
   text: string
+  upgrade?: boolean
   onRetry?: () => void
 }) {
   return (
@@ -659,6 +675,12 @@ function ErrorBubble({
         className="group-[.is-assistant]:w-fit group-[.is-assistant]:rounded-2xl group-[.is-assistant]:bg-destructive/10 group-[.is-assistant]:px-3 group-[.is-assistant]:py-2 group-[.is-assistant]:text-destructive"
       >
         {text}
+        {upgrade && (
+          <>
+            {" "}
+            <UpgradeLink />
+          </>
+        )}
         {onRetry && (
           <Button
             variant="outline"

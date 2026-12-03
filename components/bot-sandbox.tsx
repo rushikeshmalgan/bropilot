@@ -22,7 +22,9 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty"
 import { Spinner } from "@/components/ui/spinner"
+import { RefusalNote } from "@/components/upgrade-link"
 import { resetSandbox } from "@/lib/actions"
+import { planLimits, sandboxRefusal, type PlanId } from "@/lib/plans"
 import type { SandboxStatus } from "@/lib/sandbox"
 
 const STATE_TEXT: Record<
@@ -69,10 +71,12 @@ export function BotSandbox({
   botId,
   botName,
   status,
+  plan,
 }: {
   botId: string
   botName: string
   status: SandboxStatus
+  plan: PlanId
 }) {
   const router = useRouter()
   const [confirming, setConfirming] = React.useState(false)
@@ -118,6 +122,9 @@ export function BotSandbox({
 
   return (
     <div className="flex max-w-xl flex-col gap-4">
+      {!planLimits(plan).sandboxes && (
+        <RefusalNote message={sandboxRefusal(plan).error} upgrade />
+      )}
       <div className="flex flex-col gap-1 rounded-lg border p-4">
         <span className="text-xs text-muted-foreground">Status</span>
         <span className="text-sm font-medium">{text.label}</span>

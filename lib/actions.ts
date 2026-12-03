@@ -34,7 +34,7 @@ import {
 import { getPlan } from "@/lib/billing"
 import { removeBot } from "@/lib/bot-delete"
 import { getRunQueue } from "@/lib/providers"
-import { botLimitRefusal, READ_ONLY_BOT_MESSAGE } from "@/lib/plans"
+import { botLimitRefusal, readOnlyRefusal, type PlanRefusal } from "@/lib/plans"
 import { checkLimit } from "@/lib/rate-limit"
 import { resetSandbox as resetBotSandbox } from "@/lib/sandbox"
 import { cancelSubscriptionFor } from "@/lib/subscriptions"
@@ -63,12 +63,21 @@ type CreateBotInput = {
   avatar: string
 }
 
-// True for a bot the user owns that their plan doesn't cover any more. Such a
-// bot is read-only: its chats and memory can be read but not changed.
-async function isReadOnlyBot(userId: string, botId: string) {
+// The refusal for a bot the user owns that their plan doesn't cover any more,
+// or null. Such a bot is read-only: its chats and memory can be read but not
+// changed.
+async function readOnlyBot(userId: string, botId: string): Promise<PlanRefusal | null> {
   const plan = await getPlan(userId)
   const active = await activeBotIds(userId, plan)
-  return !active.includes(botId) && Boolean(await selectBot(userId, botId))
+  return !active.includes(botId) && (await selectBot(userId, botId))
+    ? readOnlyRefusal(plan)
+    : null
+}
+
+// What a refusal looks like to the screen: the words, and whether to offer an
+// upgrade next to them.
+function refused({ error, upgrade }: PlanRefusal) {
+  return { error, upgrade }
 }
 
 export async function createBot(
@@ -129,7 +138,7 @@ function refreshChatList() {
 
 export async function createChat(
   botId: string
-): Promise<{ id: string } | { error: string }> {
+): Promise<{ id: string } | { error: string; upgrade?: boolean }> {
   const { userId } = await auth()
   if (!userId) {
     return { error: "You need to be signed in." }
@@ -141,8 +150,9 @@ export async function createChat(
   if (typeof botId !== "string" || !botId) {
     return { error: "Pick a bot." }
   }
-  if (await isReadOnlyBot(userId, botId)) {
-    return { error: READ_ONLY_BOT_MESSAGE }
+  const readOnly = await readOnlyBot(userId, botId)
+  if (readOnly) {
+    return refused(readOnly)
   }
   if ((await countChats(userId)) >= MAX_CHATS_PER_USER) {
     return { error: CHAT_CAP_MESSAGE }
@@ -160,7 +170,7 @@ export async function createChat(
 export async function createGroupChat(input: {
   name: string
   botIds: string[]
-}): Promise<{ id: string } | { error: string }> {
+}): Promise<{ id: string } | { error: string; upgrade?: boolean }> {
   const { userId } = await auth()
   if (!userId) {
     return { error: "You need to be signed in." }
@@ -190,10 +200,11 @@ export async function createGroupChat(input: {
 
   // A bot the plan no longer covers can't be answered, so it can't join a
   // group either (the group's replies would be refused).
-  const active = await activeBotIds(userId, await getPlan(userId))
+  const plan = await getPlan(userId)
+  const active = await activeBotIds(userId, plan)
   for (const botId of botIds) {
     if (!active.includes(botId) && (await selectBot(userId, botId))) {
-      return { error: READ_ONLY_BOT_MESSAGE }
+      return refused(readOnlyRefusal(plan))
     }
   }
 
@@ -312,6 +323,8 @@ type MemoryActionError = {
   // True when the file changed since it was opened: the screen offers to
   // reload it instead of overwriting.
   conflict?: boolean
+  // True when the plan is why: the screen offers the pricing page.
+  upgrade?: boolean
 }
 
 function validMemoryPath(value: unknown): value is string {
@@ -362,8 +375,9 @@ export async function saveMemoryFile(
     return { error: "That save wasn't valid." }
   }
 
-  if (await isReadOnlyBot(userId, botId)) {
-    return { error: READ_ONLY_BOT_MESSAGE }
+  const readOnly = await readOnlyBot(userId, botId)
+  if (readOnly) {
+    return refused(readOnly)
   }
 
   const result = await writeMemory(userId, botId, {
@@ -395,8 +409,9 @@ export async function deleteMemoryFile(
     return { error: "That memory file doesn't exist." }
   }
 
-  if (await isReadOnlyBot(userId, botId)) {
-    return { error: READ_ONLY_BOT_MESSAGE }
+  const readOnly = await readOnlyBot(userId, botId)
+  if (readOnly) {
+    return refused(readOnly)
   }
 
   const result = await deleteMemory(userId, botId, path)

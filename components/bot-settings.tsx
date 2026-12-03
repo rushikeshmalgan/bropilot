@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { deleteBot } from "@/lib/actions"
+import type { PlanId } from "@/lib/plans"
 import type { SandboxStatus } from "@/lib/sandbox"
 
 type BotSettingsProps = {
@@ -31,10 +32,11 @@ type BotSettingsProps = {
     maxFileChars: number
   }
   sandbox: SandboxStatus
+  plan: PlanId
 }
 
 // A bot's own page: what it remembers, the computer it can use, and deleting it.
-export function BotSettings({ bot, memory, sandbox }: BotSettingsProps) {
+export function BotSettings({ bot, memory, sandbox, plan }: BotSettingsProps) {
   const router = useRouter()
   const [confirming, setConfirming] = React.useState(false)
   const [deleting, setDeleting] = React.useState(false)
@@ -91,7 +93,12 @@ export function BotSettings({ bot, memory, sandbox }: BotSettingsProps) {
             />
           </TabsContent>
           <TabsContent value="sandbox" className="pt-4">
-            <BotSandbox botId={bot.id} botName={bot.name} status={sandbox} />
+            <BotSandbox
+              botId={bot.id}
+              botName={bot.name}
+              status={sandbox}
+              plan={plan}
+            />
           </TabsContent>
         </Tabs>
 

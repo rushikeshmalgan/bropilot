@@ -541,6 +541,7 @@ describe("a bot the plan no longer covers", () => {
 
     expect(await createGroupChat({ name: "G", botIds: [made[0].id, made[3].id] })).toEqual({
       error: READ_ONLY_BOT_MESSAGE,
+      upgrade: true,
     })
     expect(await createGroupChat({ name: "G", botIds: [made[0].id, made[1].id] })).toHaveProperty("id")
   })
